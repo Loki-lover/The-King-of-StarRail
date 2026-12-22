@@ -1,14 +1,25 @@
 import { ROUNDS_TO_WIN, SIM_FPS, VIEWPORT_HEIGHT, VIEWPORT_WIDTH } from '@engine/core/constants';
-import type { FighterDef } from '@engine/types/fighter';
+import type { ElementType, FighterDef } from '@engine/types/fighter';
 import type { FighterState, GameState } from '@engine/types/state';
+import type { SpriteRegistry } from './spriteRegistry';
+
+const ELEMENT_META: Record<ElementType, { label: string; color: string }> = {
+  fire: { label: '火', color: '#ff6b35' },
+  wind: { label: '风', color: '#34d399' },
+  physical: { label: '物', color: '#cbd5e1' },
+  ice: { label: '冰', color: '#60a5fa' },
+  lightning: { label: '雷', color: '#c084fc' },
+  quantum: { label: '量', color: '#818cf8' },
+  imaginary: { label: '虚', color: '#fbbf24' },
+};
 
 /**
- * Honkai: Star Rail inspired pixel fighting HUD:
- * - HP bars with delayed white damage drain
- * - Toughness bar (韧性条) with WEAKNESS BROKEN flash
- * - Skill Points (战技点 SP) 5-star diamonds
- * - Ultimate Energy (终结技能量) gauge + READY indicator
- * - Round pips, Timer, Combo Counter, Super Flash Cut-in, and Match Banners
+ * Completely redesigned Honkai: Star Rail × Arcade Pixel Fighting HUD:
+ * - Chamfered metallic portrait frames displaying real hi-bit pixel portraits
+ * - Skewed chamfered HP bars with white delayed damage trail & scanline ticks
+ * - Segmented crystal Toughness gauge (韧性条) with WEAKNESS BROKEN crack alert
+ * - Circular Star Rail Ultimate Medallions (终结技圆环) & 4-point SP star deck
+ * - Cinematic Super Flash Cut-in with sliding pixel portrait
  */
 export class HudRenderer {
   private readonly delayedHp: [number, number] = [1000, 1000];
@@ -22,50 +33,56 @@ export class HudRenderer {
     ctx: CanvasRenderingContext2D,
     state: Readonly<GameState>,
     defs: readonly [FighterDef, FighterDef],
+    sprites: SpriteRegistry,
   ): void {
     const f0 = state.fighters[0];
     const f1 = state.fighters[1];
 
-    // Smooth delayed white damage trail.
     for (let i = 0; i < 2; i++) {
       const f = state.fighters[i]!;
       if (this.delayedHp[i]! > f.hp) {
-        this.delayedHp[i] = Math.max(f.hp, this.delayedHp[i]! - Math.max(2, (this.delayedHp[i]! - f.hp) * 0.08));
+        this.delayedHp[i] = Math.max(
+          f.hp,
+          this.delayedHp[i]! - Math.max(2, (this.delayedHp[i]! - f.hp) * 0.085),
+        );
       } else {
         this.delayedHp[i] = f.hp;
       }
     }
 
-    // 1. Top Player Bars (HP + Toughness + Round Wins + Enhanced Timer).
-    this.drawTopFighterHud(ctx, f0, defs[0], this.delayedHp[0], true, state.frame);
-    this.drawTopFighterHud(ctx, f1, defs[1], this.delayedHp[1], false, state.frame);
+    // 1. Top Fighter Plates (Portrait + Chamfered HP + Toughness + Round Diamonds).
+    this.drawTopFighterHud(ctx, f0, defs[0], sprites.getPortrait(defs[0].id), this.delayedHp[0], true, state.frame);
+    this.drawTopFighterHud(ctx, f1, defs[1], sprites.getPortrait(defs[1].id), this.delayedHp[1], false, state.frame);
 
-    // 2. Center Timer Box & Round label.
+    // 2. Center Astral Timer Emblem.
     this.drawCenterTimer(ctx, state);
 
-    // 3. Bottom Resources (SP 战技点 + Ultimate Energy 终结技能量).
-    this.drawBottomResources(ctx, f0, defs[0], true, state.frame);
-    this.drawBottomResources(ctx, f1, defs[1], false, state.frame);
+    // 3. Bottom Combat Deck (SP Diamonds + Circular Star Rail Ultimate Medallion).
+    this.drawBottomDeck(ctx, f0, defs[0], true, state.frame);
+    this.drawBottomDeck(ctx, f1, defs[1], false, state.frame);
 
-    // 4. Combo Counters.
+    // 4. Combo Callouts.
     if (f1.comboCount >= 2) {
-      this.drawComboCallout(ctx, 22, 102, f1.comboCount, f1.comboDamage, defs[0].palette.uiColor, 'left');
+      this.drawComboCallout(ctx, 18, 106, f1.comboCount, f1.comboDamage, defs[0].palette.uiColor, 'left');
     }
     if (f0.comboCount >= 2) {
-      this.drawComboCallout(ctx, VIEWPORT_WIDTH - 22, 102, f0.comboCount, f0.comboDamage, defs[1].palette.uiColor, 'right');
+      this.drawComboCallout(ctx, VIEWPORT_WIDTH - 18, 106, f0.comboCount, f0.comboDamage, defs[1].palette.uiColor, 'right');
     }
 
-    // 5. Super Flash Dramatic Cut-in Banner!
+    // 5. Super Flash Cut-in featuring real pixel portrait!
     if (state.superFlashFrames > 0 && state.superFlashOwner !== -1) {
-      this.drawSuperFlashBanner(
+      const ownerDef = defs[state.superFlashOwner]!;
+      this.drawSuperFlashCutIn(
         ctx,
-        defs[state.superFlashOwner]!,
+        ownerDef,
+        sprites.getPortrait(ownerDef.id),
         state.superFlashMoveName,
         state.superFlashFrames,
+        state.superFlashOwner === 0,
       );
     }
 
-    // 6. Center Phase Announcements (ROUND / FIGHT / KO / VICTORY).
+    // 6. Phase Banners (ROUND / FIGHT / KO / WINS).
     this.drawPhaseBanner(ctx, state, defs);
   }
 
@@ -73,30 +90,90 @@ export class HudRenderer {
     ctx: CanvasRenderingContext2D,
     f: FighterState,
     def: FighterDef,
+    portrait: HTMLImageElement | null,
     delayedHp: number,
     isLeft: boolean,
     frame: number,
   ): void {
-    const barW = 236;
+    const portSize = 42;
+    const portX = isLeft ? 10 : VIEWPORT_WIDTH - 10 - portSize;
+    const portY = 8;
+
+    const barW = 224;
     const barH = 14;
-    const x = isLeft ? 20 : VIEWPORT_WIDTH - 20 - barW;
-    const y = 24;
+    const barX = isLeft ? portX + portSize + 5 : portX - 5 - barW;
+    const barY = 21;
 
-    // Nameplate & Element/Path badge
-    ctx.font = 'bold 10px monospace';
+    const enhanced = f.enhancedFrames > 0;
+    const hitFlash = f.action === 'hitstun' && f.actionFrame < 6;
+    const elem = ELEMENT_META[def.element];
+
+    // --- 1. Chamfered Portrait Frame ---
+    ctx.save();
+    drawChamferRect(ctx, portX - 2, portY - 2, portSize + 4, portSize + 4, 6);
+    ctx.fillStyle = '#091020';
+    ctx.fill();
+    ctx.strokeStyle = hitFlash ? '#fb7185' : enhanced ? '#ff7a1f' : '#e6c27a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Clip portrait inside chamfer box
+    ctx.save();
+    drawChamferRect(ctx, portX, portY, portSize, portSize, 5);
+    ctx.clip();
+    if (portrait) {
+      ctx.imageSmoothingEnabled = false;
+      if (isLeft) {
+        ctx.drawImage(portrait, portX, portY, portSize, portSize);
+      } else {
+        ctx.translate(portX + portSize, portY);
+        ctx.scale(-1, 1);
+        ctx.drawImage(portrait, 0, 0, portSize, portSize);
+      }
+    } else {
+      ctx.fillStyle = '#15223d';
+      ctx.fillRect(portX, portY, portSize, portSize);
+    }
+    if (hitFlash) {
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.35)';
+      ctx.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+    }
+    ctx.restore();
+
+    // Element diamond crest on bottom corner of portrait!
+    const badgeX = isLeft ? portX + portSize - 2 : portX + 2;
+    const badgeY = portY + portSize - 2;
+    ctx.fillStyle = '#091020';
+    ctx.beginPath();
+    ctx.arc(badgeX, badgeY, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = elem.color;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.font = 'bold 8px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = elem.color;
+    ctx.fillText(elem.label, badgeX, badgeY + 3);
+    ctx.restore();
+
+    // --- 2. Nameplate, Numeric HP & Round Win Gems ---
+    ctx.save();
+    ctx.font = 'bold 9px monospace';
     ctx.textAlign = isLeft ? 'left' : 'right';
-    ctx.fillStyle = '#090d16';
-    const nameLabel = `${def.name} ${def.englishName}`;
-    ctx.fillText(nameLabel, (isLeft ? x : x + barW) + 1, y - 5);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillText(nameLabel, isLeft ? x : x + barW, y - 6);
+    const nameX = isLeft ? barX + 2 : barX + barW - 2;
+    ctx.fillStyle = '#070b15';
+    ctx.fillText(`${def.name} ${def.englishName}`, nameX + 1, barY - 4);
+    ctx.fillStyle = enhanced ? '#fdba74' : '#f8fafc';
+    ctx.fillText(`${def.name} ${def.englishName}`, nameX, barY - 5);
 
-    // Round Win Pips next to center
+    // Round Win Diamonds near center
     for (let r = 0; r < ROUNDS_TO_WIN; r++) {
-      const pipX = isLeft ? x + barW - 8 - r * 12 : x + 8 + r * 12;
-      const pipY = y - 9;
+      const pipX = isLeft ? barX + barW - 8 - r * 13 : barX + 8 + r * 13;
+      const pipY = barY - 8;
       const won = r < f.roundsWon;
-      ctx.fillStyle = won ? '#fde047' : '#334155';
+      ctx.fillStyle = won ? '#fbbf24' : '#1e293b';
+      ctx.strokeStyle = won ? '#fef08a' : '#64748b';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(pipX, pipY - 4);
       ctx.lineTo(pipX + 4, pipY);
@@ -104,181 +181,259 @@ export class HudRenderer {
       ctx.lineTo(pipX - 4, pipY);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
     }
 
-    // HP Bar Frame
-    ctx.fillStyle = '#09101f';
-    ctx.fillRect(x - 2, y - 2, barW + 4, barH + 4);
-    ctx.strokeStyle = f.enhancedFrames > 0 ? '#ff7a1f' : '#475569';
+    // --- 3. Skewed Chamfered HP Bar ---
+    const skew = isLeft ? -6 : 6;
+    drawSkewBar(ctx, barX - 2, barY - 2, barW + 4, barH + 4, skew);
+    ctx.fillStyle = '#070c18';
+    ctx.fill();
+    ctx.strokeStyle = enhanced ? '#ff7a1f' : '#c9a66b';
     ctx.lineWidth = 1;
-    ctx.strokeRect(x - 1.5, y - 1.5, barW + 3, barH + 3);
+    ctx.stroke();
 
-    // HP background
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(x, y, barW, barH);
+    ctx.save();
+    drawSkewBar(ctx, barX, barY, barW, barH, skew);
+    ctx.clip();
 
-    // Delayed damage white/red bar
+    // Dark recessed track
+    ctx.fillStyle = '#131d33';
+    ctx.fillRect(barX - 8, barY, barW + 16, barH);
+
     const delayRatio = Math.max(0, Math.min(1, delayedHp / f.maxHp));
     const hpRatio = Math.max(0, Math.min(1, f.hp / f.maxHp));
     const delayW = Math.round(barW * delayRatio);
     const hpW = Math.round(barW * hpRatio);
 
-    ctx.fillStyle = '#fca5a5';
+    // Delayed white-rose damage drain
+    ctx.fillStyle = '#fda4af';
     if (isLeft) {
-      ctx.fillRect(x + barW - delayW, y, delayW, barH);
+      ctx.fillRect(barX + barW - delayW, barY, delayW, barH);
     } else {
-      ctx.fillRect(x, y, delayW, barH);
+      ctx.fillRect(barX, barY, delayW, barH);
     }
 
-    // Main HP gradient
-    const hpGrad = ctx.createLinearGradient(x, y, x + barW, y);
+    // Active HP metallic gradient
+    const hpGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
     if (hpRatio < 0.25) {
-      hpGrad.addColorStop(0, '#ef4444');
-      hpGrad.addColorStop(1, '#f97316');
+      hpGrad.addColorStop(0, '#dc2626');
+      hpGrad.addColorStop(1, '#fb923c');
+    } else if (isLeft) {
+      hpGrad.addColorStop(0, '#0ea5e9');
+      hpGrad.addColorStop(0.55, def.palette.uiColor);
+      hpGrad.addColorStop(1, '#a7f3d0');
     } else {
-      hpGrad.addColorStop(0, def.palette.uiColor);
-      hpGrad.addColorStop(1, '#38bdf8');
+      hpGrad.addColorStop(0, '#a7f3d0');
+      hpGrad.addColorStop(0.45, def.palette.uiColor);
+      hpGrad.addColorStop(1, '#0ea5e9');
     }
     ctx.fillStyle = hpGrad;
     if (isLeft) {
-      ctx.fillRect(x + barW - hpW, y, hpW, barH);
+      ctx.fillRect(barX + barW - hpW, barY, hpW, barH);
     } else {
-      ctx.fillRect(x, y, hpW, barH);
+      ctx.fillRect(barX, barY, hpW, barH);
     }
 
-    // HP top highlight stripe
-    ctx.fillStyle = 'rgba(255,255,255,0.22)';
-    ctx.fillRect(x, y, barW, 3);
+    // Gloss highlight & subtle segment ticks
+    ctx.fillStyle = 'rgba(255,255,255,0.24)';
+    ctx.fillRect(barX - 6, barY, barW + 12, 3);
+    ctx.fillStyle = 'rgba(7, 12, 24, 0.28)';
+    for (let s = 1; s < 5; s++) {
+      ctx.fillRect(barX + Math.round((barW * s) / 5), barY, 1, barH);
+    }
+    ctx.restore();
 
-    // --- TOUGHNESS BAR (韧性条) directly under HP! ---
-    const ty = y + barH + 4;
+    // Numeric HP micro readout on outer edge with crisp dark shadow
+    ctx.font = 'bold 8px monospace';
+    ctx.textAlign = isLeft ? 'left' : 'right';
+    const hpTextX = isLeft ? barX + 5 : barX + barW - 5;
+    ctx.fillStyle = '#070b15';
+    ctx.fillText(`${f.hp}`, hpTextX + 1, barY + 11);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(`${f.hp}`, hpTextX, barY + 10);
+
+    // --- 4. Crystal Toughness Bar (韧性条) ---
+    const ty = barY + barH + 4;
     const th = 5;
-    ctx.fillStyle = '#09101f';
-    ctx.fillRect(x - 1, ty - 1, barW + 2, th + 2);
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(x, ty, barW, th);
+    ctx.fillStyle = '#070c18';
+    ctx.fillRect(barX - 1, ty - 1, barW + 2, th + 2);
+    ctx.fillStyle = '#1a2540';
+    ctx.fillRect(barX, ty, barW, th);
 
     const toughRatio = Math.max(0, Math.min(1, f.toughness / f.maxToughness));
     const toughW = Math.round(barW * toughRatio);
     if (f.action === 'weakness_broken') {
       ctx.fillStyle = frame % 8 < 4 ? '#fde047' : '#ef4444';
-      ctx.fillRect(x, ty, barW, th);
+      ctx.fillRect(barX, ty, barW, th);
       ctx.font = 'bold 8px monospace';
       ctx.textAlign = isLeft ? 'left' : 'right';
       ctx.fillStyle = '#fde047';
-      ctx.fillText('WEAKNESS BROKEN!', isLeft ? x : x + barW, ty + 14);
+      ctx.fillText('◆ WEAKNESS BROKEN! ◆', isLeft ? barX : barX + barW, ty + 14);
     } else {
-      ctx.fillStyle = '#e2e8f0';
+      ctx.fillStyle = '#f1f5f9';
       if (isLeft) {
-        ctx.fillRect(x + barW - toughW, ty, toughW, th);
+        ctx.fillRect(barX + barW - toughW, ty, toughW, th);
       } else {
-        ctx.fillRect(x, ty, toughW, th);
+        ctx.fillRect(barX, ty, toughW, th);
+      }
+      // Subtle crystal notch ticks
+      ctx.fillStyle = '#0b1326';
+      for (let t = 1; t < 4; t++) {
+        ctx.fillRect(barX + Math.round((barW * t) / 4), ty, 1, th);
       }
     }
 
-    // --- ENHANCED / INSTALL BAR (Firefly Complete Combustion SAM!) ---
-    if (f.enhancedFrames > 0) {
-      const ey = ty + 9;
+    // --- 5. Enhanced Install Gauge (Firefly Complete Combustion SAM) ---
+    if (enhanced) {
+      const ey = ty + 8;
       const ew = Math.round((barW * Math.min(600, f.enhancedFrames)) / 600);
-      ctx.fillStyle = '#431407';
-      ctx.fillRect(x, ey, barW, 4);
-      ctx.fillStyle = '#ff7a1f';
-      ctx.fillRect(isLeft ? x : x + barW - ew, ey, ew, 4);
+      ctx.fillStyle = '#2d0e05';
+      ctx.fillRect(barX, ey, barW, 4);
+      ctx.fillStyle = frame % 6 < 3 ? '#ff7a1f' : '#fde047';
+      ctx.fillRect(isLeft ? barX : barX + barW - ew, ey, ew, 4);
       ctx.font = 'bold 8px monospace';
       ctx.textAlign = isLeft ? 'left' : 'right';
       ctx.fillStyle = '#fdba74';
-      ctx.fillText(def.enhancedFormName ?? 'ENHANCED', isLeft ? x : x + barW, ey + 12);
+      ctx.fillText(`🔥 ${def.enhancedFormName ?? 'ENHANCED'}`, isLeft ? barX : barX + barW, ey + 13);
     }
+
+    ctx.restore();
   }
 
   private drawCenterTimer(ctx: CanvasRenderingContext2D, state: Readonly<GameState>): void {
     const cx = VIEWPORT_WIDTH / 2;
-    const y = 12;
+    const y = 7;
 
-    // Hex-inspired dark badge
-    ctx.fillStyle = '#0b1326';
-    ctx.fillRect(cx - 24, y, 48, 32);
-    ctx.strokeStyle = '#fbbf24';
+    ctx.save();
+    // Octagonal Astral Crest
+    ctx.beginPath();
+    ctx.moveTo(cx - 20, y);
+    ctx.lineTo(cx + 20, y);
+    ctx.lineTo(cx + 27, y + 7);
+    ctx.lineTo(cx + 27, y + 29);
+    ctx.lineTo(cx + 20, y + 36);
+    ctx.lineTo(cx - 20, y + 36);
+    ctx.lineTo(cx - 27, y + 29);
+    ctx.lineTo(cx - 27, y + 7);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(8, 13, 28, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#e6c27a';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(cx - 24, y, 48, 32);
+    ctx.stroke();
 
     const seconds = Math.ceil(state.roundTimerFrames / SIM_FPS);
     ctx.font = 'bold 18px monospace';
     ctx.textAlign = 'center';
-    ctx.fillStyle = seconds <= 15 && !state.trainingMode ? '#f87171' : '#fef3c7';
-    ctx.fillText(state.trainingMode ? '∞' : String(seconds).padStart(2, '0'), cx, y + 22);
+    ctx.fillStyle = seconds <= 15 && !state.trainingMode ? '#fb7185' : '#fef3c7';
+    ctx.fillText(state.trainingMode ? '∞' : String(seconds).padStart(2, '0'), cx, y + 23);
 
-    ctx.font = 'bold 8px monospace';
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText(
-      state.trainingMode ? 'TRAINING' : `ROUND ${state.roundNumber}`,
-      cx,
-      y + 42,
-    );
+    // Round pill below timer
+    ctx.fillStyle = 'rgba(10, 17, 34, 0.85)';
+    ctx.fillRect(cx - 24, y + 38, 48, 11);
+    ctx.font = 'bold 7px monospace';
+    ctx.fillStyle = '#e6c27a';
+    ctx.fillText(state.trainingMode ? 'TRAINING' : `ROUND ${state.roundNumber}`, cx, y + 46);
+    ctx.restore();
   }
 
-  private drawBottomResources(
+  private drawBottomDeck(
     ctx: CanvasRenderingContext2D,
     f: FighterState,
     def: FighterDef,
     isLeft: boolean,
     frame: number,
   ): void {
-    const baseY = VIEWPORT_HEIGHT - 28;
-    const barW = 166;
-    const x = isLeft ? 20 : VIEWPORT_WIDTH - 20 - barW;
+    const ultReady = f.energy >= f.maxEnergy;
+    const orbR = 17;
+    const orbX = isLeft ? 28 : VIEWPORT_WIDTH - 28;
+    const orbY = VIEWPORT_HEIGHT - 24;
 
-    // 1. Skill Points (战技点 SP — 5 HSR 4-point diamonds!)
-    ctx.font = 'bold 8px monospace';
-    ctx.textAlign = isLeft ? 'left' : 'right';
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillText('SP 战技点', isLeft ? x : x + barW, baseY - 12);
+    ctx.save();
 
-    for (let i = 0; i < f.maxSp; i++) {
-      const dx = isLeft ? x + 56 + i * 16 : x + barW - 56 - i * 16;
-      const dy = baseY - 15;
-      const filled = i < f.sp;
-      ctx.fillStyle = filled ? '#fde047' : '#1e293b';
-      ctx.strokeStyle = filled ? '#fef9c3' : '#475569';
-      ctx.lineWidth = 1;
+    // --- 1. Circular Honkai: Star Rail Ultimate Medallion! ---
+    if (ultReady) {
+      const glowR = orbR + 3 + Math.sin(frame * 0.2) * 2;
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(dx, dy - 6);
-      ctx.lineTo(dx + 5, dy);
-      ctx.lineTo(dx, dy + 6);
-      ctx.lineTo(dx - 5, dy);
-      ctx.closePath();
-      ctx.fill();
+      ctx.arc(orbX, orbY, glowR, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // 2. Ultimate Energy Bar (终结技能量 0..100%)
-    const ultReady = f.energy >= f.maxEnergy;
-    const pulse = ultReady && frame % 16 < 8;
+    ctx.fillStyle = 'rgba(8, 13, 28, 0.9)';
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
+    ctx.fill();
 
-    ctx.fillStyle = '#09101f';
-    ctx.fillRect(x - 2, baseY - 2, barW + 4, 14);
-    ctx.strokeStyle = ultReady ? (pulse ? '#fef08a' : '#fbbf24') : '#475569';
-    ctx.lineWidth = ultReady ? 1.5 : 1;
-    ctx.strokeRect(x - 1.5, baseY - 1.5, barW + 3, 13);
+    // Radial progress arc
+    const startAng = -Math.PI / 2;
+    const endAng = startAng + (Math.PI * 2 * f.energy) / f.maxEnergy;
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, orbR - 2, 0, Math.PI * 2);
+    ctx.stroke();
 
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(x, baseY, barW, 10);
+    ctx.strokeStyle = ultReady ? '#fde047' : def.palette.uiColor;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, orbR - 2, startAng, endAng);
+    ctx.stroke();
 
-    const fillW = Math.round((barW * f.energy) / f.maxEnergy);
-    ctx.fillStyle = ultReady ? '#fbbf24' : def.palette.uiColor;
-    if (isLeft) {
-      ctx.fillRect(x, baseY, fillW, 10);
+    // Inner medallion text
+    ctx.textAlign = 'center';
+    if (ultReady) {
+      ctx.font = 'bold 8px monospace';
+      ctx.fillStyle = '#fde047';
+      ctx.fillText('ULT', orbX, orbY - 1);
+      ctx.font = 'bold 7px monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(isLeft ? '[U]' : '[4]', orbX, orbY + 8);
     } else {
-      ctx.fillRect(x + barW - fillW, baseY, fillW, 10);
+      ctx.font = 'bold 9px monospace';
+      ctx.fillStyle = '#070b15';
+      ctx.fillText(`${f.energy}%`, orbX + 1, orbY + 4);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(`${f.energy}%`, orbX, orbY + 3);
     }
 
+    // --- 2. Skill Points (战技点 SP) Chamfered Pill Deck ---
+    const deckW = 132;
+    const deckH = 22;
+    const deckX = isLeft ? orbX + orbR + 6 : orbX - orbR - 6 - deckW;
+    const deckY = VIEWPORT_HEIGHT - 34;
+
+    drawChamferRect(ctx, deckX, deckY, deckW, deckH, 5);
+    ctx.fillStyle = 'rgba(8, 14, 28, 0.86)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230, 194, 122, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
     ctx.font = 'bold 8px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = ultReady ? '#090d16' : '#f8fafc';
-    const ultLabel = ultReady
-      ? `终结技 READY! [${isLeft ? 'U' : '4/;'}]`
-      : `终结技能量 ${f.energy}%`;
-    ctx.fillText(ultLabel, x + barW / 2, baseY + 8);
+    ctx.textAlign = isLeft ? 'left' : 'right';
+    ctx.fillStyle = '#e6c27a';
+    ctx.fillText('SP', isLeft ? deckX + 7 : deckX + deckW - 7, deckY + 14);
+
+    // 5 luminous 4-point Star Rail SP stars!
+    for (let i = 0; i < f.maxSp; i++) {
+      const sx = isLeft ? deckX + 30 + i * 19 : deckX + deckW - 30 - i * 19;
+      const sy = deckY + 11;
+      const filled = i < f.sp;
+      drawFourPointStar(ctx, sx, sy, filled ? 6.5 : 5, filled ? '#fde047' : '#1e293b', filled ? '#fef9c3' : '#475569');
+    }
+
+    // Tiny Air Mobility Indicator dots (Double Jump + Air Dash pips!)
+    const mobY = deckY - 6;
+    const mobX = isLeft ? deckX + 4 : deckX + deckW - 44;
+    ctx.fillStyle = f.airJumpsRemaining > 0 ? '#67e8f9' : '#334155';
+    ctx.fillRect(mobX, mobY, 16, 3);
+    ctx.fillStyle = f.airDashesRemaining > 0 ? '#4ef2c8' : '#334155';
+    ctx.fillRect(mobX + 20, mobY, 16, 3);
+
+    ctx.restore();
   }
 
   private drawComboCallout(
@@ -292,48 +447,88 @@ export class HudRenderer {
   ): void {
     ctx.save();
     ctx.textAlign = align;
-    ctx.font = 'bold 18px monospace';
-    ctx.fillStyle = '#090d16';
+    ctx.font = 'italic bold 20px monospace';
+    ctx.fillStyle = '#070b15';
     ctx.fillText(`${hits} HITS!`, x + 2, y + 2);
     ctx.fillStyle = color;
     ctx.fillText(`${hits} HITS!`, x, y);
 
     ctx.font = 'bold 9px monospace';
     ctx.fillStyle = '#fef08a';
-    ctx.fillText(`${damage} DMG`, x, y + 13);
+    ctx.fillText(`${damage} DAMAGE`, x, y + 13);
     ctx.restore();
   }
 
-  private drawSuperFlashBanner(
+  private drawSuperFlashCutIn(
     ctx: CanvasRenderingContext2D,
     def: FighterDef,
+    portrait: HTMLImageElement | null,
     moveName: string,
     remainingFrames: number,
+    fromLeft: boolean,
   ): void {
-    const cy = VIEWPORT_HEIGHT * 0.44;
+    const cy = VIEWPORT_HEIGHT * 0.48;
     const slide = Math.min(1, (28 - remainingFrames) / 6);
-    const bandH = Math.round(54 * slide);
+    const bandH = Math.round(78 * slide);
 
     ctx.save();
-    // Speed lines
-    ctx.fillStyle = 'rgba(8, 12, 24, 0.86)';
+    // Dramatic dark diagonal astral band
+    ctx.fillStyle = 'rgba(6, 10, 22, 0.9)';
     ctx.fillRect(0, cy - bandH / 2, VIEWPORT_WIDTH, bandH);
+
+    // Glowing gold & element trim rails
     ctx.fillStyle = def.palette.enhancedGlow;
     ctx.fillRect(0, cy - bandH / 2, VIEWPORT_WIDTH, 3);
+    ctx.fillStyle = '#fef08a';
     ctx.fillRect(0, cy + bandH / 2 - 3, VIEWPORT_WIDTH, 3);
 
-    if (slide >= 0.7) {
-      ctx.textAlign = 'center';
+    // Speed streaks inside band
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    for (let i = 0; i < 6; i++) {
+      const ly = cy - bandH / 2 + 10 + i * 11;
+      ctx.fillRect(((remainingFrames * 28 + i * 97) % VIEWPORT_WIDTH) - 80, ly, 110, 2);
+    }
+
+    if (slide >= 0.65) {
+      // Real Hi-Bit Pixel Portrait Cut-In!
+      const pSize = 72;
+      const slideOffset = Math.round((1 - slide) * 80);
+      const px = fromLeft ? 48 - slideOffset : VIEWPORT_WIDTH - 48 - pSize + slideOffset;
+      const py = cy - pSize / 2;
+
+      if (portrait) {
+        ctx.save();
+        drawChamferRect(ctx, px, py, pSize, pSize, 8);
+        ctx.clip();
+        ctx.imageSmoothingEnabled = false;
+        if (fromLeft) {
+          ctx.drawImage(portrait, px, py, pSize, pSize);
+        } else {
+          ctx.translate(px + pSize, py);
+          ctx.scale(-1, 1);
+          ctx.drawImage(portrait, 0, 0, pSize, pSize);
+        }
+        ctx.restore();
+
+        drawChamferRect(ctx, px, py, pSize, pSize, 8);
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      const textX = fromLeft ? 136 : VIEWPORT_WIDTH - 136;
+      ctx.textAlign = fromLeft ? 'left' : 'right';
       ctx.font = 'bold 10px monospace';
       ctx.fillStyle = def.palette.uiColor;
-      ctx.fillText(`ULTIMATE // ${def.englishName} · ${def.title}`, VIEWPORT_WIDTH / 2, cy - 8);
+      ctx.fillText(`ULTIMATE RESONANCE // ${def.englishName}`, textX, cy - 11);
 
-      ctx.font = 'bold 20px monospace';
-      ctx.fillStyle = '#090d16';
-      ctx.fillText(moveName, VIEWPORT_WIDTH / 2 + 2, cy + 16);
+      ctx.font = 'bold 22px monospace';
+      ctx.fillStyle = '#070b15';
+      ctx.fillText(moveName, textX + 2, cy + 16);
       ctx.fillStyle = '#fef08a';
-      ctx.fillText(moveName, VIEWPORT_WIDTH / 2, cy + 14);
+      ctx.fillText(moveName, textX, cy + 14);
     }
+
     ctx.restore();
   }
 
@@ -347,10 +542,10 @@ export class HudRenderer {
     let color = '#fef08a';
 
     if (state.phase === 'intro') {
-      if (state.phaseTimer > 22) {
+      if (state.phaseTimer > 20) {
         title = `ROUND ${state.roundNumber}`;
-        subtitle = 'READY...';
-        color = '#e2e8f0';
+        subtitle = 'STAR RAIL DUEL · READY';
+        color = '#e6c27a';
       } else {
         title = 'FIGHT!';
         subtitle = '星穹对决开始';
@@ -370,32 +565,95 @@ export class HudRenderer {
     } else if (state.phase === 'match_over') {
       const winnerDef = state.winner === 0 ? defs[0] : defs[1];
       title = `${winnerDef.name} WINS!`;
-      subtitle = '按 [R] 键立即开启下一局';
+      subtitle = '按 [R] 立即重开 · 按 [TAB] 切换角色与舞台';
       color = '#fde047';
     }
 
     if (!title) return;
 
     const cx = VIEWPORT_WIDTH / 2;
-    const cy = VIEWPORT_HEIGHT * 0.46;
+    const cy = VIEWPORT_HEIGHT * 0.47;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(7, 11, 22, 0.72)';
-    ctx.fillRect(cx - 150, cy - 28, 300, 56);
+    drawChamferRect(ctx, cx - 156, cy - 30, 312, 60, 10);
+    ctx.fillStyle = 'rgba(7, 11, 22, 0.84)';
+    ctx.fill();
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(cx - 150, cy - 28, 300, 56);
+    ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.font = 'bold 24px monospace';
-    ctx.fillStyle = '#090d16';
+    ctx.fillStyle = '#070b15';
     ctx.fillText(title, cx + 2, cy + 4);
     ctx.fillStyle = color;
     ctx.fillText(title, cx, cy + 2);
 
-    ctx.font = 'bold 10px monospace';
+    ctx.font = 'bold 9px monospace';
     ctx.fillStyle = '#cbd5e1';
     ctx.fillText(subtitle, cx, cy + 20);
     ctx.restore();
   }
+}
+
+function drawChamferRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cut: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + cut, y);
+  ctx.lineTo(x + w - cut, y);
+  ctx.lineTo(x + w, y + cut);
+  ctx.lineTo(x + w, y + h - cut);
+  ctx.lineTo(x + w - cut, y + h);
+  ctx.lineTo(x + cut, y + h);
+  ctx.lineTo(x, y + h - cut);
+  ctx.lineTo(x, y + cut);
+  ctx.closePath();
+}
+
+function drawSkewBar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  skew: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + skew, y);
+  ctx.lineTo(x + w + skew, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+}
+
+function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  fill: string,
+  stroke: string,
+): void {
+  const inner = r * 0.38;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const rad = i % 2 === 0 ? r : inner;
+    const ang = (i * Math.PI) / 4 - Math.PI / 2;
+    const px = cx + Math.cos(ang) * rad;
+    const py = cy + Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
 }

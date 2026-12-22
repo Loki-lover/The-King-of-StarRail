@@ -8,6 +8,7 @@ import type {
   RollbackConfig,
   RollbackStats,
 } from '../types/netcode';
+import type { StageDef } from '../types/stage';
 import type { GameState, PlayerIndex, SimEvent } from '../types/state';
 
 export const DEFAULT_ROLLBACK_CONFIG: RollbackConfig = {
@@ -33,6 +34,7 @@ interface FrameInputRecord {
 export class RollbackEngine {
   private state: GameState;
   private readonly roster: Record<string, FighterDef>;
+  private readonly stages?: Record<string, StageDef>;
   private readonly config: RollbackConfig;
 
   /** Snapshot stored BEFORE simulating frame f (so snapshot[f].frame === f). */
@@ -61,6 +63,7 @@ export class RollbackEngine {
     initialState: GameState,
     roster: Record<string, FighterDef>,
     options?: {
+      stages?: Record<string, StageDef>;
       config?: Partial<RollbackConfig>;
       localPlayer?: PlayerIndex | null;
       transport?: INetTransport | null;
@@ -68,6 +71,7 @@ export class RollbackEngine {
   ) {
     this.state = cloneGameState(initialState);
     this.roster = roster;
+    this.stages = options?.stages;
     this.config = { ...DEFAULT_ROLLBACK_CONFIG, ...options?.config };
     this.localPlayer = options?.localPlayer ?? null;
     this.transport = options?.transport ?? null;
@@ -272,7 +276,7 @@ export class RollbackEngine {
     p1Input: FrameInput,
   ): SimEvent[] {
     this.simulatedInputs.set(frame, { p0: p0Input, p1: p1Input });
-    const events = stepSimulation(this.state, [p0Input, p1Input], this.roster);
+    const events = stepSimulation(this.state, [p0Input, p1Input], this.roster, this.stages);
 
     this.snapshots.set(this.state.frame, cloneGameState(this.state));
     this.localChecksums.set(this.state.frame, hashGameState(this.state));
@@ -305,7 +309,7 @@ export class RollbackEngine {
       const p0 = this.getOrPredictInput(0, f);
       const p1 = this.getOrPredictInput(1, f);
       this.simulatedInputs.set(f, { p0, p1 });
-      stepSimulation(this.state, [p0, p1], this.roster);
+      stepSimulation(this.state, [p0, p1], this.roster, this.stages);
       this.snapshots.set(this.state.frame, cloneGameState(this.state));
       this.localChecksums.set(this.state.frame, hashGameState(this.state));
     }

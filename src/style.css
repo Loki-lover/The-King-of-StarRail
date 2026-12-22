@@ -1,11 +1,13 @@
 :root {
-  --bg: #070b15;
-  --panel: #0e1628;
-  --panel-border: #223556;
-  --text: #e2e8f0;
+  --bg-deep: #050812;
+  --bg-panel: rgba(11, 18, 34, 0.9);
+  --border-gold: rgba(230, 194, 122, 0.42);
+  --border-slate: rgba(71, 102, 153, 0.45);
+  --text: #f1f5f9;
   --muted: #94a3b8;
-  --accent: #4ef2c8;
-  --gold: #fbbf24;
+  --gold: #e6c27a;
+  --gold-bright: #fde047;
+  --cyan: #4ef2c8;
   --p1: #38bdf8;
   --p2: #fb7185;
 }
@@ -19,7 +21,10 @@
 html,
 body {
   height: 100%;
-  background: radial-gradient(circle at top, #13213d 0%, var(--bg) 68%);
+  background:
+    radial-gradient(ellipse at 20% 0%, rgba(78, 242, 200, 0.08), transparent 45%),
+    radial-gradient(ellipse at 80% 0%, rgba(230, 194, 122, 0.1), transparent 45%),
+    radial-gradient(circle at 50% 100%, #101b36 0%, var(--bg-deep) 72%);
   color: var(--text);
   font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   overflow: hidden;
@@ -30,20 +35,22 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 10px 16px;
-  gap: 10px;
+  padding: 8px 14px;
+  gap: 8px;
 }
 
+/* --- TOP ASTRAL COMMAND BAR --- */
 .top-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 8px 14px;
-  background: rgba(14, 22, 40, 0.88);
-  border: 1px solid var(--panel-border);
-  border-radius: 10px;
+  gap: 8px;
+  padding: 7px 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-gold);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
 
 .brand {
@@ -52,21 +59,35 @@ body {
   gap: 10px;
 }
 
-.brand-badge {
-  font-size: 11px;
+.brand-crest {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--gold-bright);
+  font-size: 16px;
+  background: linear-gradient(135deg, rgba(230, 194, 122, 0.22), rgba(78, 242, 200, 0.16));
+  border: 1px solid var(--gold);
+  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.brand-sub {
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: rgba(78, 242, 200, 0.14);
-  border: 1px solid rgba(78, 242, 200, 0.45);
-  color: var(--accent);
+  letter-spacing: 0.14em;
+  color: var(--gold);
 }
 
 .brand h1 {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   color: #f8fafc;
 }
 
@@ -74,38 +95,53 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
+}
+
+.tool-divider {
+  width: 1px;
+  height: 18px;
+  background: rgba(148, 163, 184, 0.28);
+  margin: 0 2px;
 }
 
 .tool-btn {
   cursor: pointer;
-  background: #16223b;
+  background: rgba(20, 32, 58, 0.9);
   color: var(--text);
-  border: 1px solid #2b4168;
-  border-radius: 6px;
+  border: 1px solid var(--border-slate);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
   padding: 5px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  transition: background 0.14s, border-color 0.14s, color 0.14s;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  transition: all 0.14s ease;
 }
 
 .tool-btn:hover {
-  background: #1f3154;
-  border-color: #4f72ab;
+  background: rgba(34, 54, 92, 0.95);
+  border-color: var(--gold);
+  color: #ffffff;
 }
 
 .tool-btn.active {
-  background: rgba(78, 242, 200, 0.16);
-  border-color: var(--accent);
-  color: var(--accent);
+  background: rgba(78, 242, 200, 0.18);
+  border-color: var(--cyan);
+  color: var(--cyan);
 }
 
-.tool-btn.accent {
-  background: rgba(251, 191, 36, 0.16);
-  border-color: rgba(251, 191, 36, 0.65);
+.tool-btn.gold-outline {
+  border-color: rgba(230, 194, 122, 0.65);
   color: var(--gold);
 }
 
+.tool-btn.accent {
+  background: linear-gradient(135deg, rgba(230, 194, 122, 0.25), rgba(251, 191, 36, 0.14));
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+/* --- MAIN STAGE CANVAS SHELL --- */
 .stage-shell {
   flex: 1;
   min-height: 0;
@@ -117,16 +153,16 @@ body {
 .canvas-frame {
   position: relative;
   height: 100%;
-  max-height: calc(100vh - 134px);
+  max-height: calc(100vh - 122px);
   max-width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: 10px;
-  overflow: hidden;
-  border: 2px solid #2a436e;
+  border: 2px solid rgba(230, 194, 122, 0.55);
   box-shadow:
-    0 18px 50px rgba(0, 0, 0, 0.65),
-    0 0 0 1px rgba(78, 242, 200, 0.14);
+    0 20px 60px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(78, 242, 200, 0.16),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   background: #060913;
+  overflow: hidden;
 }
 
 #game-canvas {
@@ -143,17 +179,209 @@ body {
   pointer-events: none;
 }
 
+/* --- STAR RAIL VERSUS CHARACTER & STAGE SELECT OVERLAY --- */
+.select-modal {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 8, 18, 0.82);
+  backdrop-filter: blur(4px);
+  padding: 18px;
+  z-index: 20;
+}
+
+.select-card {
+  width: min(760px, 96%);
+  background: linear-gradient(160deg, rgba(14, 24, 46, 0.97), rgba(8, 13, 26, 0.98));
+  border: 1.5px solid var(--gold);
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+}
+
+.select-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(230, 194, 122, 0.25);
+  padding-bottom: 10px;
+}
+
+.select-title {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+}
+
+.select-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.select-section-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--gold);
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fighter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.fighter-option {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  background: rgba(18, 30, 54, 0.85);
+  border: 1.5px solid rgba(71, 102, 153, 0.45);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  text-align: left;
+  color: var(--text);
+  transition: all 0.14s;
+}
+
+.fighter-option:hover {
+  border-color: var(--gold);
+  background: rgba(28, 46, 80, 0.92);
+}
+
+.fighter-option.selected-p1 {
+  border-color: var(--p1);
+  background: rgba(56, 189, 248, 0.18);
+  box-shadow: inset 0 0 16px rgba(56, 189, 248, 0.2);
+}
+
+.fighter-option.selected-p2 {
+  border-color: var(--p2);
+  background: rgba(251, 113, 133, 0.18);
+  box-shadow: inset 0 0 16px rgba(251, 113, 133, 0.2);
+}
+
+.fighter-option img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  image-rendering: pixelated;
+  border: 1px solid rgba(230, 194, 122, 0.65);
+  flex-shrink: 0;
+}
+
+.fighter-meta strong {
+  display: block;
+  font-size: 13px;
+  color: #ffffff;
+}
+
+.fighter-meta span {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.stage-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.stage-option {
+  cursor: pointer;
+  padding: 6px;
+  background: rgba(18, 30, 54, 0.85);
+  border: 1.5px solid rgba(71, 102, 153, 0.45);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  color: var(--text);
+  text-align: left;
+  transition: all 0.14s;
+}
+
+.stage-option:hover {
+  border-color: var(--gold);
+}
+
+.stage-option.selected {
+  border-color: var(--cyan);
+  background: rgba(78, 242, 200, 0.14);
+}
+
+.stage-option img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  image-rendering: pixelated;
+  display: block;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-bottom: 6px;
+}
+
+.stage-option strong {
+  display: block;
+  font-size: 12px;
+  color: #f8fafc;
+}
+
+.stage-option span {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.select-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(230, 194, 122, 0.22);
+}
+
+.btn-fight {
+  cursor: pointer;
+  padding: 8px 26px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #080d1a;
+  background: linear-gradient(135deg, #fde047, #e6c27a);
+  border: none;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  transition: transform 0.12s, filter 0.12s;
+}
+
+.btn-fight:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+/* --- BOTTOM CONTROLS FOOTER --- */
 .controls-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 18px;
-  padding: 8px 14px;
-  background: rgba(14, 22, 40, 0.88);
-  border: 1px solid var(--panel-border);
-  border-radius: 10px;
-  font-size: 12px;
+  gap: 6px 14px;
+  padding: 6px 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-slate);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  font-size: 11px;
   color: var(--muted);
 }
 
@@ -161,15 +389,28 @@ body {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+}
+
+.feel-tips {
+  gap: 6px;
+}
+
+.tip-pill {
+  padding: 2px 7px;
+  font-size: 10px;
+  color: #cbd5e1;
+  background: rgba(78, 242, 200, 0.08);
+  border: 1px solid rgba(78, 242, 200, 0.25);
+  border-radius: 3px;
 }
 
 .p-tag {
   font-weight: 800;
-  font-size: 11px;
+  font-size: 10px;
   padding: 2px 7px;
-  border-radius: 4px;
-  color: #07101f;
+  color: #060b16;
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
 }
 
 .p-tag.p1 {
@@ -185,11 +426,11 @@ kbd {
   padding: 1px 5px;
   margin: 0 1px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 700;
   color: #f8fafc;
-  background: #1e2d4a;
-  border: 1px solid #3c5480;
+  background: #1b2a47;
+  border: 1px solid rgba(230, 194, 122, 0.4);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: 3px;
 }

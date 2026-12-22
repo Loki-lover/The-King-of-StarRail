@@ -8,12 +8,14 @@ import type { FrameInput } from '@engine/types/input';
 import type { RollbackStats } from '@engine/types/netcode';
 import type { GameState, SimEvent } from '@engine/types/state';
 import { FIGHTER_ROSTER, getFighterDef } from '@game/data/roster';
+import { STAGE_MAP } from '@game/data/stages';
 
 export type PlayMode = '2p' | 'cpu' | 'training';
 
 export interface SessionOptions {
   p1Id: string;
   p2Id: string;
+  stageId?: string;
   mode: PlayMode;
   rollbackSimLatencyFrames?: number;
   seed?: number;
@@ -21,17 +23,17 @@ export interface SessionOptions {
 
 /**
  * Coordinates the fixed-timestep 60 FPS accumulator loop, input providers,
- * RollbackEngine (both offline and simulated-network rollback), and event callbacks.
+ * stage platforms, RollbackEngine (both offline and simulated-network rollback), and events.
  */
 export class GameSession {
   private mode: PlayMode;
   private p1Id: string;
   private p2Id: string;
+  private stageId: string;
   private seed: number;
   private rollbackSimLatency: number;
 
   private engine!: RollbackEngine;
-  /** Secondary peer used when Rollback Simulation is toggled ON to verify real 2-peer rollback live! */
   private peerEngine: RollbackEngine | null = null;
   private mockTransport: MockLatencyTransportPair | null = null;
   private recorder!: ReplayRecorder;
@@ -42,6 +44,7 @@ export class GameSession {
   constructor(options: SessionOptions) {
     this.p1Id = options.p1Id;
     this.p2Id = options.p2Id;
+    this.stageId = options.stageId ?? 'penacony';
     this.mode = options.mode;
     this.seed = options.seed ?? 0x57a44a11;
     this.rollbackSimLatency = options.rollbackSimLatencyFrames ?? 0;
@@ -60,6 +63,10 @@ export class GameSession {
     return this.p2Id;
   }
 
+  getStageId(): string {
+    return this.stageId;
+  }
+
   getRollbackSimLatency(): number {
     return this.rollbackSimLatency;
   }
@@ -75,6 +82,11 @@ export class GameSession {
     this.reset();
   }
 
+  setStage(stageId: string): void {
+    this.stageId = stageId;
+    this.reset();
+  }
+
   setRollbackSimLatency(frames: number): void {
     this.rollbackSimLatency = Math.max(0, frames);
     this.reset();
@@ -85,6 +97,7 @@ export class GameSession {
     const p2Def = getFighterDef(this.p2Id);
     const initial = createInitialGameState(p1Def, p2Def, {
       seed: this.seed,
+      stageId: this.stageId,
       trainingMode: this.mode === 'training',
       skipIntro: this.mode === 'training',
     });
@@ -96,11 +109,13 @@ export class GameSession {
     if (this.rollbackSimLatency > 0) {
       this.mockTransport = new MockLatencyTransportPair(this.rollbackSimLatency);
       this.engine = new RollbackEngine(initial, FIGHTER_ROSTER, {
+        stages: STAGE_MAP,
         localPlayer: 0,
         transport: this.mockTransport.endpointA,
         config: { inputDelay: 0, maxRollbackFrames: 20, inputRedundancy: 10 },
       });
       this.peerEngine = new RollbackEngine(initial, FIGHTER_ROSTER, {
+        stages: STAGE_MAP,
         localPlayer: 1,
         transport: this.mockTransport.endpointB,
         config: { inputDelay: 0, maxRollbackFrames: 20, inputRedundancy: 10 },
@@ -108,7 +123,9 @@ export class GameSession {
     } else {
       this.mockTransport = null;
       this.peerEngine = null;
-      this.engine = new RollbackEngine(initial, FIGHTER_ROSTER);
+      this.engine = new RollbackEngine(initial, FIGHTER_ROSTER, {
+        stages: STAGE_MAP,
+      });
     }
   }
 
@@ -128,10 +145,6 @@ export class GameSession {
     return this.recorder.export();
   }
 
-  /**
-   * Advances simulation using a fixed 60 FPS timestep accumulator.
-   * Caps deltaMs to avoid spiral-of-death when switching browser tabs.
-   */
   update(
     deltaMs: number,
     sampleP1: () => FrameInput,

@@ -36,6 +36,9 @@ export class SynthAudio {
         case 'attack_start':
           this.playWhoosh(ev.sfx);
           break;
+        case 'perfect_guard':
+          this.playPerfectGuard();
+          break;
         case 'hit':
           if (ev.blocked) {
             this.playGuard();
@@ -56,7 +59,7 @@ export class SynthAudio {
           this.playDash();
           break;
         case 'jump':
-          this.playTone(260, 480, 0.08, 'triangle', 0.06);
+          this.playTone(ev.doubleJump ? 390 : 260, ev.doubleJump ? 720 : 480, 0.09, 'triangle', 0.06);
           break;
         case 'ko':
           this.playKo();
@@ -153,6 +156,12 @@ export class SynthAudio {
   private playGuard(): void {
     this.playTone(980, 560, 0.08, 'square', 0.08);
     this.playTone(1420, 820, 0.06, 'triangle', 0.06);
+  }
+
+  private playPerfectGuard(): void {
+    this.playTone(1180, 1760, 0.12, 'triangle', 0.12);
+    this.playTone(1760, 2350, 0.15, 'sine', 0.1, 0.03);
+    this.playNoise(0.06, 0.12, 2200);
   }
 
   private playWeaknessBreak(): void {

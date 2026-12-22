@@ -6,35 +6,54 @@ export const FIXED_DT_MS = 1000 / SIM_FPS;
 /** Logical internal canvas resolution (16:9 hi-bit pixel art). */
 export const VIEWPORT_WIDTH = 640;
 export const VIEWPORT_HEIGHT = 360;
-/** Screen-space pixel Y coordinate of the stage floor. */
+/** Screen-space pixel Y coordinate of the stage floor when cameraY === 0. */
 export const STAGE_FLOOR_SCREEN_Y = 304;
 
-/** World-space stage geometry in Fixed units (1000 = 1 px). */
-export const STAGE_WIDTH = toFixed(960);
-export const STAGE_MIN_X = toFixed(52);
-export const STAGE_MAX_X = toFixed(908);
-export const P1_SPAWN_X = toFixed(360);
-export const P2_SPAWN_X = toFixed(600);
-/** Maximum distance allowed between two fighters so both stay on camera. */
-export const MAX_FIGHTER_SEPARATION = toFixed(520);
+/**
+ * World-space stage geometry in Fixed units (1000 = 1 px).
+ * 720px wide matches a 720x405 (exact 16:9) background canvas so camera pans cleanly
+ * horizontally (0..80px) AND vertically when fighters duel on elevated platforms!
+ */
+export const STAGE_WIDTH = toFixed(720);
+export const STAGE_MIN_X = toFixed(38);
+export const STAGE_MAX_X = toFixed(682);
+export const P1_SPAWN_X = toFixed(230);
+export const P2_SPAWN_X = toFixed(490);
+/** Maximum horizontal distance allowed between two fighters so both stay on camera. */
+export const MAX_FIGHTER_SEPARATION = toFixed(560);
 
 /** Physics & timing constants (in fixed units per frame or frame counts). */
-export const GROUND_FRICTION = toFixed(0.68);
-export const AIR_FRICTION = toFixed(0.04);
+export const GROUND_FRICTION = toFixed(0.72);
+export const AIR_FRICTION = toFixed(0.05);
 export const JUMP_SQUAT_FRAMES = 3;
-export const KNOCKDOWN_FRAMES = 32;
-export const WAKEUP_FRAMES = 14;
+export const KNOCKDOWN_FRAMES = 28;
+export const WAKEUP_FRAMES = 12;
 export const WAKEUP_INVINCIBLE_FRAMES = 18;
 
+/** Platforming & Game-Feel responsiveness constants. */
+export const COYOTE_TIME_FRAMES = 5;
+export const JUMP_BUFFER_FRAMES = 6;
+export const DROP_THROUGH_FRAMES = 12;
+export const DOUBLE_TAP_DOWN_WINDOW = 12;
+export const MAX_AIR_JUMPS = 1;
+export const MAX_AIR_DASHES = 1;
+export const AIR_DASH_DURATION = 10;
+export const VARIABLE_JUMP_CUT_MIN_VY = toFixed(4.4);
+export const VARIABLE_JUMP_CUT_MULT = toFixed(0.56);
+export const PERFECT_GUARD_WINDOW = 6;
+export const PERFECT_GUARD_SP_GAIN = 1;
+export const PERFECT_GUARD_ENERGY_GAIN = 18;
+export const KO_SLOWMO_FRAMES = 36;
+
 /** Match flow timing. */
-export const ROUND_INTRO_FRAMES = 75;
-export const ROUND_OVER_FRAMES = 125;
+export const ROUND_INTRO_FRAMES = 72;
+export const ROUND_OVER_FRAMES = 128;
 export const ROUND_DURATION_FRAMES = 99 * SIM_FPS;
 export const ROUNDS_TO_WIN = 2;
 
 /** Input feel constants. */
 export const INPUT_HISTORY_LENGTH = 16;
-export const INPUT_BUFFER_WINDOW = 7;
+export const INPUT_BUFFER_WINDOW = 8;
 export const DASH_DOUBLE_TAP_WINDOW = 12;
 
 /** Honkai: Star Rail combat resource rules. */
@@ -42,8 +61,8 @@ export const STARTING_SP = 3;
 export const MAX_SP = 5;
 export const MAX_ENERGY = 100;
 
-export const WEAKNESS_BREAK_STUN_FRAMES = 60;
-export const WEAKNESS_BREAK_HITSTOP = 14;
+export const WEAKNESS_BREAK_STUN_FRAMES = 62;
+export const WEAKNESS_BREAK_HITSTOP = 15;
 export const WEAKNESS_BREAK_BONUS_DAMAGE = 90;
 export const TOUGHNESS_REGEN_DELAY = 150;
 export const TOUGHNESS_REGEN_INTERVAL = 12;
@@ -52,4 +71,4 @@ export const COMBO_SCALING_STEP_PCT = 10;
 export const COMBO_SCALING_MIN_PCT = 40;
 
 /** Training mode auto-recovery delay after leaving combat state. */
-export const TRAINING_RECOVERY_IDLE_FRAMES = 90;
+export const TRAINING_RECOVERY_IDLE_FRAMES = 85;

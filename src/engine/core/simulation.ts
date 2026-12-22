@@ -1,7 +1,16 @@
-import { aabbIntersects, aabbOverlapCenter, fpAbs, fpClamp, fpSign, toFixed } from '../math/fixed';
+import {
+  aabbIntersects,
+  aabbOverlapCenter,
+  fpAbs,
+  fpClamp,
+  fpMul,
+  fpSign,
+  toFixed,
+} from '../math/fixed';
 import { nextUint32 } from '../math/prng';
 import type { ElementType, FighterDef, MoveDef, MoveId } from '../types/fighter';
 import { type FrameInput, hasInput, InputBits, sanitizeInput } from '../types/input';
+import type { PlatformDef, StageDef } from '../types/stage';
 import type { FighterState, GameState, PlayerIndex, ProjectileState, SimEvent } from '../types/state';
 import {
   getActiveHitboxes,
@@ -10,14 +19,22 @@ import {
   resolvePushboxes,
 } from './collision';
 import {
+  AIR_DASH_DURATION,
   AIR_FRICTION,
   COMBO_SCALING_MIN_PCT,
   COMBO_SCALING_STEP_PCT,
+  COYOTE_TIME_FRAMES,
+  DROP_THROUGH_FRAMES,
   GROUND_FRICTION,
   JUMP_SQUAT_FRAMES,
   KNOCKDOWN_FRAMES,
+  KO_SLOWMO_FRAMES,
+  MAX_AIR_DASHES,
+  MAX_AIR_JUMPS,
   MAX_ENERGY,
   MAX_SP,
+  PERFECT_GUARD_ENERGY_GAIN,
+  PERFECT_GUARD_SP_GAIN,
   ROUND_OVER_FRAMES,
   ROUNDS_TO_WIN,
   STAGE_MAX_X,
@@ -26,6 +43,8 @@ import {
   TOUGHNESS_REGEN_DELAY,
   TOUGHNESS_REGEN_INTERVAL,
   TRAINING_RECOVERY_IDLE_FRAMES,
+  VARIABLE_JUMP_CUT_MIN_VY,
+  VARIABLE_JUMP_CUT_MULT,
   WAKEUP_FRAMES,
   WAKEUP_INVINCIBLE_FRAMES,
   WEAKNESS_BREAK_BONUS_DAMAGE,
@@ -35,12 +54,13 @@ import {
 import {
   consumeBufferedMove,
   detectDoubleTapDash,
+  detectDoubleTapDown,
   getLatestInput,
   isHoldingBack,
   isHoldingForward,
   isJustPressed,
   pushInputHistory,
-  updateAttackBuffer,
+  updateInputBuffers,
 } from './inputBuffer';
 import { resetRoundState } from './stateFactory';
 
@@ -68,6 +88,10 @@ interface PendingHit {
   sourceProjectileId?: number;
 }
 
+const PLATFORM_FOOT_MARGIN = toFixed(10);
+const AIR_DRIFT_ACCEL = toFixed(0.36);
+const EMPTY_PLATFORMS: readonly PlatformDef[] = [];
+
 function getDef(roster: Record<string, FighterDef>, id: string): FighterDef {
   const def = roster[id];
   if (!def) {
@@ -76,8 +100,15 @@ function getDef(roster: Record<string, FighterDef>, id: string): FighterDef {
   return def;
 }
 
+function getStagePlatforms(
+  stageId: string,
+  stages?: Record<string, StageDef>,
+): readonly PlatformDef[] {
+  return stages?.[stageId]?.platforms ?? EMPTY_PLATFORMS;
+}
+
 function canExecuteMove(fighter: FighterState, move: MoveDef): boolean {
-  const airborne = fighter.y > 0 || fighter.action === 'airborne';
+  const airborne = !fighter.grounded;
   if (move.airOnly && !airborne) return false;
   if (move.groundOnly && airborne) return false;
   if (fighter.sp < move.spCost) return false;
@@ -104,8 +135,9 @@ function startMove(
   fighter.currentMove = moveId;
   fighter.moveHasConnected = false;
 
-  if (fighter.y === 0) {
-    fighter.vx = 0;
+  if (fighter.grounded) {
+    // Keep slight dash carry momentum on neutral attacks for fluid offensive feel!
+    fighter.vx = fpMul(fighter.vx, toFixed(0.35));
   }
 
   if (move.enhancedInstallFrames && move.enhancedInstallFrames > 0) {
@@ -139,7 +171,7 @@ function startMove(
 }
 
 function canGuardIncoming(defender: FighterState, attackerX: number): boolean {
-  if (defender.y > 0) return false;
+  if (!defender.grounded) return false;
   if (
     defender.action !== 'idle' &&
     defender.action !== 'walk_b' &&
@@ -159,13 +191,44 @@ function canGuardIncoming(defender: FighterState, attackerX: number): boolean {
     : hasInput(input, InputBits.RIGHT);
 }
 
+function dropThroughPlatform(fighter: FighterState): void {
+  fighter.dropThroughFrames = DROP_THROUGH_FRAMES;
+  fighter.grounded = false;
+  fighter.standingPlatformId = null;
+  fighter.coyoteFrames = 0;
+  fighter.y = Math.max(0, fighter.y - toFixed(2));
+  fighter.vy = toFixed(-2.4);
+  fighter.action = 'airborne';
+  fighter.actionFrame = 0;
+}
+
+function triggerAirDash(
+  fighter: FighterState,
+  def: FighterDef,
+  forward: boolean,
+  events: SimEvent[],
+): void {
+  fighter.airDashesRemaining -= 1;
+  fighter.action = forward ? 'dash_f' : 'dash_b';
+  fighter.actionFrame = 0;
+  fighter.vy = 0;
+  fighter.vx = (forward ? 1 : -1) * fighter.facing * (forward ? def.dashSpeedF : def.dashSpeedB);
+  events.push({
+    type: 'dash',
+    player: fighter.playerIndex,
+    x: fighter.x,
+    y: fighter.y,
+    forward,
+    air: true,
+  });
+}
+
 function stepFighterTimers(fighter: FighterState, trainingMode: boolean): void {
-  if (fighter.invincibleFrames > 0) {
-    fighter.invincibleFrames -= 1;
-  }
-  if (fighter.enhancedFrames > 0) {
-    fighter.enhancedFrames -= 1;
-  }
+  if (fighter.invincibleFrames > 0) fighter.invincibleFrames -= 1;
+  if (fighter.enhancedFrames > 0) fighter.enhancedFrames -= 1;
+  if (fighter.dropThroughFrames > 0) fighter.dropThroughFrames -= 1;
+  if (fighter.coyoteFrames > 0) fighter.coyoteFrames -= 1;
+
   if (fighter.toughnessRegenCooldown > 0) {
     fighter.toughnessRegenCooldown -= 1;
   } else if (
@@ -178,16 +241,15 @@ function stepFighterTimers(fighter: FighterState, trainingMode: boolean): void {
     fighter.toughness = Math.min(fighter.maxToughness, fighter.toughness + 1);
   }
 
-  // Training mode smooth refill when idle.
   if (
     trainingMode &&
     fighter.action === 'idle' &&
     fighter.actionFrame >= TRAINING_RECOVERY_IDLE_FRAMES
   ) {
-    fighter.hp = Math.min(fighter.maxHp, fighter.hp + 15);
-    fighter.toughness = Math.min(fighter.maxToughness, fighter.toughness + 4);
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + 18);
+    fighter.toughness = Math.min(fighter.maxToughness, fighter.toughness + 5);
     if (fighter.sp < STARTING_SP) fighter.sp = STARTING_SP;
-    fighter.energy = Math.min(MAX_ENERGY, fighter.energy + 2);
+    fighter.energy = Math.min(MAX_ENERGY, fighter.energy + 3);
   }
 }
 
@@ -211,9 +273,9 @@ function stepFighterBehavior(
     fighter.comboDamage = 0;
   }
 
-  // Auto-face opponent in neutral ground states.
+  // Auto-face opponent in neutral grounded states (works on floor AND elevated platforms!).
   if (
-    fighter.y === 0 &&
+    fighter.grounded &&
     (fighter.action === 'idle' ||
       fighter.action === 'walk_f' ||
       fighter.action === 'walk_b' ||
@@ -232,8 +294,8 @@ function stepFighterBehavior(
     case 'hitstun':
     case 'blockstun': {
       fighter.stunFrames -= 1;
-      if (fighter.stunFrames <= 0 && fighter.y === 0) {
-        fighter.action = 'idle';
+      if (fighter.stunFrames <= 0) {
+        fighter.action = fighter.grounded ? 'idle' : 'airborne';
         fighter.actionFrame = 0;
       }
       return;
@@ -241,7 +303,7 @@ function stepFighterBehavior(
 
     case 'weakness_broken': {
       fighter.stunFrames -= 1;
-      if (fighter.stunFrames <= 0 && fighter.y === 0) {
+      if (fighter.stunFrames <= 0 && fighter.grounded) {
         fighter.toughness = fighter.maxToughness;
         fighter.toughnessRegenCooldown = 0;
         fighter.action = 'idle';
@@ -252,7 +314,11 @@ function stepFighterBehavior(
 
     case 'knockdown': {
       fighter.stunFrames -= 1;
-      if (fighter.stunFrames <= 0 && fighter.y === 0) {
+      // Quick tech wakeup if player taps UP or GUARD after first 10 frames!
+      const techPressed =
+        fighter.actionFrame >= 10 &&
+        (isJustPressed(fighter, InputBits.UP) || isJustPressed(fighter, InputBits.GUARD));
+      if ((fighter.stunFrames <= 0 || techPressed) && fighter.grounded) {
         fighter.action = 'wakeup';
         fighter.actionFrame = 0;
         fighter.stunFrames = WAKEUP_FRAMES;
@@ -272,17 +338,31 @@ function stepFighterBehavior(
 
     case 'jump_squat': {
       if (fighter.actionFrame >= JUMP_SQUAT_FRAMES) {
+        fighter.grounded = false;
+        fighter.standingPlatformId = null;
+        fighter.coyoteFrames = 0;
+        fighter.jumpBufferFrames = 0;
         fighter.action = 'airborne';
         fighter.actionFrame = 0;
         fighter.vy = def.jumpVelocityY;
+
+        // Preserve dash-jump horizontal momentum if jumping out of forward dash!
+        const dashCarry = fpAbs(fighter.vx) > def.jumpVelocityX ? fpMul(fighter.vx, toFixed(0.75)) : 0;
         if (hasInput(input, InputBits.RIGHT)) {
-          fighter.vx = def.jumpVelocityX;
+          fighter.vx = dashCarry > def.jumpVelocityX ? dashCarry : def.jumpVelocityX;
         } else if (hasInput(input, InputBits.LEFT)) {
-          fighter.vx = -def.jumpVelocityX;
+          fighter.vx = dashCarry < -def.jumpVelocityX ? dashCarry : -def.jumpVelocityX;
         } else {
-          fighter.vx = 0;
+          fighter.vx = fpMul(fighter.vx, toFixed(0.45));
         }
-        events.push({ type: 'jump', player: fighter.playerIndex, x: fighter.x, y: fighter.y });
+
+        events.push({
+          type: 'jump',
+          player: fighter.playerIndex,
+          x: fighter.x,
+          y: fighter.y,
+          doubleJump: false,
+        });
       }
       return;
     }
@@ -290,21 +370,38 @@ function stepFighterBehavior(
     case 'dash_f':
     case 'dash_b': {
       const forward = fighter.action === 'dash_f';
+      const isAirDash = !fighter.grounded;
       const speed = forward ? def.dashSpeedF : def.dashSpeedB;
       fighter.vx = (forward ? 1 : -1) * fighter.facing * speed;
+      if (isAirDash) {
+        fighter.vy = 0; // Crisp horizontal anime air-dash glide!
+      }
 
-      // Allow attack cancel after frame 4 of forward dash for crisp offense.
-      if (forward && fighter.actionFrame >= 4 && fighter.bufferedMove) {
-        const nextMove = fighter.bufferedMove;
+      // Ground dash-jump cancel for explosive platform traversal!
+      if (!isAirDash && fighter.actionFrame >= 2 && fighter.jumpBufferFrames > 0) {
+        fighter.action = 'jump_squat';
+        fighter.actionFrame = 0;
+        fighter.jumpBufferFrames = 0;
+        return;
+      }
+
+      // Attack cancel from forward dash (or air-dash into air_attack!).
+      if (fighter.actionFrame >= 3 && fighter.bufferedMove) {
+        const rawNext = fighter.bufferedMove;
+        const nextMove: MoveId = rawNext === 'light_2' ? 'light_1' : rawNext;
         if (startMove(state, fighter, def, nextMove, events)) {
           consumeBufferedMove(fighter);
           return;
         }
       }
 
-      if (fighter.actionFrame >= def.dashDuration) {
-        fighter.action = 'idle';
+      const maxDur = isAirDash ? AIR_DASH_DURATION : def.dashDuration;
+      if (fighter.actionFrame >= maxDur) {
+        fighter.action = isAirDash ? 'airborne' : 'idle';
         fighter.actionFrame = 0;
+        if (isAirDash) {
+          fighter.vx = fpMul(fighter.vx, toFixed(0.65));
+        }
       }
       return;
     }
@@ -312,12 +409,11 @@ function stepFighterBehavior(
     case 'attack': {
       const move = fighter.currentMove ? def.moves[fighter.currentMove] : null;
       if (!move) {
-        fighter.action = fighter.y > 0 ? 'airborne' : 'idle';
+        fighter.action = fighter.grounded ? 'idle' : 'airborne';
         fighter.actionFrame = 0;
         return;
       }
 
-      // Invincibility window inside move (e.g. Ultimate startup).
       if (
         move.invincibleRange &&
         fighter.actionFrame >= move.invincibleRange[0] &&
@@ -326,19 +422,21 @@ function stepFighterBehavior(
         fighter.invincibleFrames = Math.max(fighter.invincibleFrames, 1);
       }
 
-      // Apply scripted movement impulses.
       if (move.impulses) {
         for (const imp of move.impulses) {
           if (imp.frame === fighter.actionFrame) {
             fighter.vx = imp.vx * fighter.facing;
             if (imp.vy !== 0) {
               fighter.vy = imp.vy;
+              if (imp.vy > 0) {
+                fighter.grounded = false;
+                fighter.standingPlatformId = null;
+              }
             }
           }
         }
       }
 
-      // Spawn projectile on configured frame.
       if (move.projectile && fighter.actionFrame === move.projectile.spawnFrame) {
         const pDef = move.projectile;
         const enhancedBoost =
@@ -373,6 +471,34 @@ function stepFighterBehavior(
         state.projectiles.push(proj);
       }
 
+      // Jump-Cancel (JC) on launcher hit to pursue opponent into the air / onto upper platforms!
+      if (
+        fighter.moveHasConnected &&
+        move.canJumpCancelOnHit &&
+        fighter.grounded &&
+        fighter.jumpBufferFrames > 0 &&
+        move.cancelWindowStart !== undefined &&
+        fighter.actionFrame >= move.cancelWindowStart
+      ) {
+        fighter.currentMove = null;
+        fighter.moveHasConnected = false;
+        fighter.grounded = false;
+        fighter.standingPlatformId = null;
+        fighter.jumpBufferFrames = 0;
+        fighter.action = 'airborne';
+        fighter.actionFrame = 0;
+        fighter.vy = def.jumpVelocityY;
+        fighter.vx = def.jumpVelocityX * fighter.facing;
+        events.push({
+          type: 'jump',
+          player: fighter.playerIndex,
+          x: fighter.x,
+          y: fighter.y,
+          doubleJump: false,
+        });
+        return;
+      }
+
       // Target-combo / Special / Ultimate cancel on hit or block!
       if (
         fighter.moveHasConnected &&
@@ -392,19 +518,88 @@ function stepFighterBehavior(
       if (fighter.actionFrame >= move.totalFrames) {
         fighter.currentMove = null;
         fighter.moveHasConnected = false;
-        fighter.action = fighter.y > 0 ? 'airborne' : 'idle';
+        fighter.action = fighter.grounded ? 'idle' : 'airborne';
         fighter.actionFrame = 0;
       }
       return;
     }
 
     case 'airborne': {
+      // 1. Variable Jump Height cut when player releases UP early while rising!
+      if (fighter.vy > VARIABLE_JUMP_CUT_MIN_VY && !hasInput(input, InputBits.UP)) {
+        fighter.vy = fpMul(fighter.vy, VARIABLE_JUMP_CUT_MULT);
+      }
+
+      // 2. Smooth mid-air horizontal steering so landing on elevated platforms feels effortless.
+      const maxAirVx = fpMul(def.jumpVelocityX, toFixed(1.18));
+      if (hasInput(input, InputBits.RIGHT)) {
+        fighter.vx = fpClamp(fighter.vx + AIR_DRIFT_ACCEL, -maxAirVx, maxAirVx);
+      } else if (hasInput(input, InputBits.LEFT)) {
+        fighter.vx = fpClamp(fighter.vx - AIR_DRIFT_ACCEL, -maxAirVx, maxAirVx);
+      }
+
+      // Fast-fall when tapping DOWN while descending!
+      if (hasInput(input, InputBits.DOWN) && fighter.vy < 0 && fighter.vy > toFixed(-9.5)) {
+        fighter.vy -= toFixed(0.45);
+      }
+
+      // 3. Coyote jump if just stepped off a platform edge!
+      if (fighter.coyoteFrames > 0 && fighter.jumpBufferFrames > 0) {
+        fighter.coyoteFrames = 0;
+        fighter.jumpBufferFrames = 0;
+        fighter.vy = def.jumpVelocityY;
+        events.push({
+          type: 'jump',
+          player: fighter.playerIndex,
+          x: fighter.x,
+          y: fighter.y,
+          doubleJump: false,
+        });
+        return;
+      }
+
+      // 4. Buffered aerial attack!
       if (fighter.bufferedMove) {
         const airMove = fighter.bufferedMove;
         if (startMove(state, fighter, def, airMove, events)) {
           consumeBufferedMove(fighter);
           return;
         }
+      }
+
+      // 5. Mid-air Dash (Direction + Guard OR double-tap Left/Right)!
+      const guardJust = isJustPressed(fighter, InputBits.GUARD);
+      const holdingF = isHoldingForward(input, fighter.facing);
+      const holdingB = isHoldingBack(input, fighter.facing);
+      if (fighter.airDashesRemaining > 0) {
+        if ((guardJust && holdingF) || detectDoubleTapDash(fighter, true)) {
+          triggerAirDash(fighter, def, true, events);
+          return;
+        }
+        if ((guardJust && holdingB) || detectDoubleTapDash(fighter, false)) {
+          triggerAirDash(fighter, def, false, events);
+          return;
+        }
+      }
+
+      // 6. Mid-air Double Jump!
+      if (isJustPressed(fighter, InputBits.UP) && fighter.airJumpsRemaining > 0) {
+        fighter.airJumpsRemaining -= 1;
+        fighter.jumpBufferFrames = 0;
+        fighter.actionFrame = 0;
+        fighter.vy = fpMul(def.jumpVelocityY, toFixed(0.92));
+        if (hasInput(input, InputBits.RIGHT)) {
+          fighter.vx = def.jumpVelocityX;
+        } else if (hasInput(input, InputBits.LEFT)) {
+          fighter.vx = -def.jumpVelocityX;
+        }
+        events.push({
+          type: 'jump',
+          player: fighter.playerIndex,
+          x: fighter.x,
+          y: fighter.y,
+          doubleJump: true,
+        });
       }
       return;
     }
@@ -424,15 +619,22 @@ function stepFighterBehavior(
         }
       }
 
-      // 2. Check Dash (Direction + Guard button tap OR double-tap forward/back).
+      // 2. Drop through one-way elevated platform (DOWN + GUARD or double-tap DOWN)!
+      if (
+        fighter.standingPlatformId !== null &&
+        ((hasInput(input, InputBits.DOWN) && isJustPressed(fighter, InputBits.GUARD)) ||
+          detectDoubleTapDown(fighter))
+      ) {
+        dropThroughPlatform(fighter);
+        return;
+      }
+
+      // 3. Check Dash (Direction + Guard button tap OR double-tap forward/back).
       const guardJustPressed = isJustPressed(fighter, InputBits.GUARD);
       const holdingF = isHoldingForward(input, fighter.facing);
       const holdingB = isHoldingBack(input, fighter.facing);
 
-      if (
-        (guardJustPressed && holdingF) ||
-        detectDoubleTapDash(fighter, true)
-      ) {
+      if ((guardJustPressed && holdingF) || detectDoubleTapDash(fighter, true)) {
         fighter.action = 'dash_f';
         fighter.actionFrame = 0;
         fighter.vx = def.dashSpeedF * fighter.facing;
@@ -442,44 +644,43 @@ function stepFighterBehavior(
           x: fighter.x,
           y: fighter.y,
           forward: true,
+          air: false,
         });
         return;
       }
 
-      if (
-        (guardJustPressed && holdingB) ||
-        detectDoubleTapDash(fighter, false)
-      ) {
+      if ((guardJustPressed && holdingB) || detectDoubleTapDash(fighter, false)) {
         fighter.action = 'dash_b';
         fighter.actionFrame = 0;
         fighter.vx = -def.dashSpeedB * fighter.facing;
-        fighter.invincibleFrames = Math.max(fighter.invincibleFrames, 6);
+        fighter.invincibleFrames = Math.max(fighter.invincibleFrames, 7);
         events.push({
           type: 'dash',
           player: fighter.playerIndex,
           x: fighter.x,
           y: fighter.y,
           forward: false,
+          air: false,
         });
         return;
       }
 
-      // 3. Dedicated Guard hold (when neutral/back + GUARD held).
+      // 4. Dedicated Guard hold (when neutral/back + GUARD held).
       if (hasInput(input, InputBits.GUARD)) {
         fighter.action = 'guard';
         fighter.vx = 0;
         return;
       }
 
-      // 4. Jump.
-      if (hasInput(input, InputBits.UP)) {
+      // 5. Jump (supports buffered jump right upon landing!).
+      if (hasInput(input, InputBits.UP) || fighter.jumpBufferFrames > 0) {
         fighter.action = 'jump_squat';
         fighter.actionFrame = 0;
-        fighter.vx = 0;
+        fighter.jumpBufferFrames = 0;
         return;
       }
 
-      // 5. Crouch.
+      // 6. Crouch.
       if (hasInput(input, InputBits.DOWN)) {
         if (fighter.action !== 'crouch') {
           fighter.action = 'crouch';
@@ -489,7 +690,7 @@ function stepFighterBehavior(
         return;
       }
 
-      // 6. Walk forward / back.
+      // 7. Walk forward / back.
       if (holdingF) {
         if (fighter.action !== 'walk_f') {
           fighter.action = 'walk_f';
@@ -508,7 +709,7 @@ function stepFighterBehavior(
         return;
       }
 
-      // 7. Neutral idle.
+      // 8. Neutral idle.
       if (fighter.action !== 'idle') {
         fighter.action = 'idle';
         fighter.actionFrame = 0;
@@ -518,65 +719,141 @@ function stepFighterBehavior(
   }
 }
 
+function onFighterLand(
+  fighter: FighterState,
+  def: FighterDef,
+  surfaceY: number,
+  platformId: string | null,
+  events: SimEvent[],
+): void {
+  const wasAirborne = !fighter.grounded;
+  fighter.y = surfaceY;
+  fighter.vy = 0;
+  fighter.grounded = true;
+  fighter.standingPlatformId = platformId;
+  fighter.coyoteFrames = 0;
+  fighter.airJumpsRemaining = MAX_AIR_JUMPS;
+  fighter.airDashesRemaining = MAX_AIR_DASHES;
+
+  if (!wasAirborne) return;
+
+  events.push({
+    type: 'land',
+    player: fighter.playerIndex,
+    x: fighter.x,
+    y: surfaceY,
+    onPlatform: platformId !== null,
+  });
+
+  if (fighter.action === 'airborne' || fighter.action === 'dash_f' || fighter.action === 'dash_b') {
+    fighter.action = 'idle';
+    fighter.actionFrame = 0;
+    fighter.vx = fpMul(fighter.vx, toFixed(0.45));
+  } else if (fighter.action === 'attack' && fighter.currentMove) {
+    const move = def.moves[fighter.currentMove];
+    if (move?.cancelOnLand) {
+      fighter.currentMove = null;
+      fighter.moveHasConnected = false;
+      fighter.action = 'idle';
+      fighter.actionFrame = 0;
+      fighter.vx = 0;
+    }
+  } else if (fighter.action === 'hitstun' && fighter.stunFrames <= 0) {
+    fighter.action = 'idle';
+    fighter.actionFrame = 0;
+  }
+}
+
 function stepFighterPhysics(
   fighter: FighterState,
   def: FighterDef,
+  platforms: readonly PlatformDef[],
   events: SimEvent[],
 ): void {
-  const wasAirborne = fighter.y > 0;
+  const prevY = fighter.y;
+  const isAirDash =
+    !fighter.grounded && (fighter.action === 'dash_f' || fighter.action === 'dash_b');
 
   fighter.x += fighter.vx;
   fighter.y += fighter.vy;
+  fighter.x = fpClamp(fighter.x, STAGE_MIN_X, STAGE_MAX_X);
 
-  if (fighter.y > 0) {
-    fighter.vy -= def.gravity;
-    // Slight air drag.
-    if (fighter.vx !== 0) {
-      const drag = AIR_FRICTION;
-      if (fpAbs(fighter.vx) <= drag) fighter.vx = 0;
-      else fighter.vx -= fpSign(fighter.vx) * drag;
-    }
-  } else {
-    fighter.y = 0;
-    if (wasAirborne) {
-      fighter.vy = 0;
-      events.push({ type: 'land', player: fighter.playerIndex, x: fighter.x, y: 0 });
+  // Check if fighter walked/was pushed off an elevated platform edge!
+  if (fighter.grounded && fighter.standingPlatformId !== null) {
+    const plat = platforms.find((p) => p.id === fighter.standingPlatformId);
+    const stillOverPlatform =
+      plat !== undefined &&
+      fighter.x >= plat.x - PLATFORM_FOOT_MARGIN &&
+      fighter.x <= plat.x + plat.width + PLATFORM_FOOT_MARGIN;
 
-      if (fighter.action === 'airborne') {
-        fighter.action = 'idle';
+    if (!stillOverPlatform) {
+      fighter.grounded = false;
+      fighter.standingPlatformId = null;
+      fighter.coyoteFrames = COYOTE_TIME_FRAMES;
+      if (
+        fighter.action === 'idle' ||
+        fighter.action === 'walk_f' ||
+        fighter.action === 'walk_b' ||
+        fighter.action === 'crouch' ||
+        fighter.action === 'guard'
+      ) {
+        fighter.action = 'airborne';
         fighter.actionFrame = 0;
-        fighter.vx = 0;
-      } else if (fighter.action === 'attack' && fighter.currentMove) {
-        const move = def.moves[fighter.currentMove];
-        if (move?.cancelOnLand) {
-          fighter.currentMove = null;
-          fighter.moveHasConnected = false;
-          fighter.action = 'idle';
-          fighter.actionFrame = 0;
-          fighter.vx = 0;
-        }
-      } else if (fighter.action === 'hitstun' && fighter.stunFrames <= 0) {
-        fighter.action = 'idle';
-        fighter.actionFrame = 0;
-      }
-    }
-
-    // Ground friction when not actively walking or dashing.
-    if (
-      fighter.action !== 'walk_f' &&
-      fighter.action !== 'walk_b' &&
-      fighter.action !== 'dash_f' &&
-      fighter.action !== 'dash_b'
-    ) {
-      if (fpAbs(fighter.vx) <= GROUND_FRICTION) {
-        fighter.vx = 0;
-      } else {
-        fighter.vx -= fpSign(fighter.vx) * GROUND_FRICTION;
       }
     }
   }
 
-  fighter.x = fpClamp(fighter.x, STAGE_MIN_X, STAGE_MAX_X);
+  // Gravity & air drag when airborne (paused during horizontal air-dash burst!).
+  if (!fighter.grounded) {
+    if (!isAirDash) {
+      fighter.vy -= def.gravity;
+      if (fighter.vx !== 0) {
+        const drag = AIR_FRICTION;
+        if (fpAbs(fighter.vx) <= drag) fighter.vx = 0;
+        else fighter.vx -= fpSign(fighter.vx) * drag;
+      }
+    }
+
+    // Check one-way elevated platform landing when descending!
+    if (fighter.vy <= 0 && fighter.dropThroughFrames === 0 && platforms.length > 0) {
+      let landedPlat: PlatformDef | null = null;
+      for (const plat of platforms) {
+        if (
+          prevY >= plat.y &&
+          fighter.y <= plat.y &&
+          fighter.x >= plat.x - PLATFORM_FOOT_MARGIN &&
+          fighter.x <= plat.x + plat.width + PLATFORM_FOOT_MARGIN
+        ) {
+          if (!landedPlat || plat.y > landedPlat.y) {
+            landedPlat = plat;
+          }
+        }
+      }
+      if (landedPlat) {
+        onFighterLand(fighter, def, landedPlat.y, landedPlat.id, events);
+      }
+    }
+  }
+
+  // Main stage floor landing (y === 0).
+  if (fighter.y <= 0) {
+    onFighterLand(fighter, def, 0, null, events);
+  }
+
+  // Ground friction when grounded and not actively walking/dashing.
+  if (
+    fighter.grounded &&
+    fighter.action !== 'walk_f' &&
+    fighter.action !== 'walk_b' &&
+    fighter.action !== 'dash_f' &&
+    fighter.action !== 'dash_b'
+  ) {
+    if (fpAbs(fighter.vx) <= GROUND_FRICTION) {
+      fighter.vx = 0;
+    } else {
+      fighter.vx -= fpSign(fighter.vx) * GROUND_FRICTION;
+    }
+  }
 }
 
 function stepProjectiles(state: GameState): void {
@@ -619,21 +896,51 @@ function applyPendingHits(
     const blocked = canGuardIncoming(defender, attackerPosX);
     const pushDir = defender.x >= attackerPosX ? 1 : -1;
 
-    // SP gain on connect (both hit and block reward neutral pressure).
+    if (blocked && defender.guardJustPressedFrames > 0) {
+      // --- PERFECT GUARD PARRY! ---
+      defender.guardJustPressedFrames = 0;
+      defender.energy = Math.min(MAX_ENERGY, defender.energy + PERFECT_GUARD_ENERGY_GAIN);
+      if (defender.sp < MAX_SP) {
+        defender.sp = Math.min(MAX_SP, defender.sp + PERFECT_GUARD_SP_GAIN);
+        events.push({ type: 'sp_gain', player: defender.playerIndex, sp: defender.sp });
+      }
+      defender.action = 'blockstun';
+      defender.actionFrame = 0;
+      defender.stunFrames = Math.min(4, hit.blockstun);
+      defender.vx = pushDir * toFixed(1.4);
+      if (hit.sourceProjectileId === undefined) {
+        attacker.vx = -pushDir * toFixed(3.2);
+      }
+      attacker.lastFrameAdvantage = defender.stunFrames - hit.attackerRemainingFrames;
+      maxHitstop = Math.max(maxHitstop, 10);
+
+      events.push({
+        type: 'perfect_guard',
+        defender: hit.defenderIdx,
+        attacker: hit.attackerIdx,
+        x: hit.x,
+        y: hit.y,
+      });
+      continue;
+    }
+
+    // SP gain on normal connect (hit or standard guard).
     if (hit.spGainOnConnect > 0 && attacker.sp < MAX_SP) {
       attacker.sp = Math.min(MAX_SP, attacker.sp + hit.spGainOnConnect);
       events.push({ type: 'sp_gain', player: attacker.playerIndex, sp: attacker.sp });
     }
 
     if (blocked) {
-      // Guarded hit: chip damage (never KOs on guard) + guard toughness chip!
       const appliedChip = Math.min(hit.chipDamage, Math.max(0, defender.hp - 1));
       defender.hp -= appliedChip;
       defender.toughness = Math.max(0, defender.toughness - hit.guardToughnessDamage);
       defender.toughnessRegenCooldown = TOUGHNESS_REGEN_DELAY;
 
       attacker.energy = Math.min(MAX_ENERGY, attacker.energy + hit.energyGainOnBlock);
-      defender.energy = Math.min(MAX_ENERGY, defender.energy + Math.trunc(hit.energyGainOnBlock / 2) + 2);
+      defender.energy = Math.min(
+        MAX_ENERGY,
+        defender.energy + Math.trunc(hit.energyGainOnBlock / 2) + 2,
+      );
 
       defender.vx = pushDir * Math.trunc((hit.knockbackX * 70) / 100);
       defender.action = 'blockstun';
@@ -656,13 +963,11 @@ function applyPendingHits(
         element: hit.element,
       });
 
-      // Honkai: Star Rail Guard-Break via Weakness Break!
       if (defender.toughness === 0 && defender.hp > 0) {
         triggerWeaknessBreak(state, attacker, defender, hit.x, hit.y, hit.element, events);
         maxHitstop = Math.max(maxHitstop, WEAKNESS_BREAK_HITSTOP);
       }
     } else {
-      // Clean Hit!
       const comboIdx = defender.comboCount;
       const scalePct = Math.max(
         COMBO_SCALING_MIN_PCT,
@@ -674,7 +979,6 @@ function applyPendingHits(
       defender.comboCount += 1;
       defender.comboDamage += scaledDamage;
 
-      // Only reduce toughness if not already weakness-broken.
       let brokeNow = false;
       if (defender.action !== 'weakness_broken' && defender.toughness > 0) {
         defender.toughness = Math.max(0, defender.toughness - hit.toughnessDamage);
@@ -685,13 +989,18 @@ function applyPendingHits(
       }
 
       attacker.energy = Math.min(MAX_ENERGY, attacker.energy + hit.energyGainOnHit);
-      defender.energy = Math.min(MAX_ENERGY, defender.energy + Math.trunc(hit.energyGainOnHit * 0.7) + 3);
+      defender.energy = Math.min(
+        MAX_ENERGY,
+        defender.energy + Math.trunc(hit.energyGainOnHit * 0.7) + 3,
+      );
 
       defender.currentMove = null;
       defender.moveHasConnected = false;
       defender.vx = pushDir * hit.knockbackX;
       if (hit.knockbackY > 0) {
         defender.vy = hit.knockbackY;
+        defender.grounded = false;
+        defender.standingPlatformId = null;
       }
 
       if (hit.causesKnockdown && !brokeNow) {
@@ -741,7 +1050,6 @@ function triggerWeaknessBreak(
   element: ElementType,
   events: SimEvent[],
 ): void {
-  // Deterministic micro-variance in RNG state to exercise PRNG cleanly without affecting fairness.
   nextUint32(state);
   const bonus = Math.max(
     35,
@@ -756,8 +1064,10 @@ function triggerWeaknessBreak(
   defender.action = 'weakness_broken';
   defender.actionFrame = 0;
   defender.stunFrames = WEAKNESS_BREAK_STUN_FRAMES;
+  defender.grounded = false;
+  defender.standingPlatformId = null;
   defender.vx = (defender.x >= attacker.x ? 1 : -1) * toFixed(3.8);
-  defender.vy = toFixed(4.5);
+  defender.vy = toFixed(5.2);
   attacker.energy = Math.min(MAX_ENERGY, attacker.energy + 12);
 
   events.push({
@@ -778,7 +1088,6 @@ function resolveCombatHits(
 ): void {
   const pendingHits: PendingHit[] = [];
 
-  // 1. Melee attacks (evaluated simultaneously so double-hit trades are symmetric!).
   for (let i = 0; i < 2; i++) {
     const attackerIdx = i as PlayerIndex;
     const defenderIdx = (1 - i) as PlayerIndex;
@@ -841,7 +1150,6 @@ function resolveCombatHits(
     }
   }
 
-  // 2. Projectiles vs opponent hurtboxes.
   for (const proj of state.projectiles) {
     if (proj.hitsRemaining <= 0 || proj.hitCooldown > 0) continue;
     const defenderIdx = (1 - proj.owner) as PlayerIndex;
@@ -909,7 +1217,6 @@ function finishRound(
     f0.action = 'ko';
     f0.actionFrame = 0;
   } else {
-    // Double KO / Draw
     f0.action = 'ko';
     f1.action = 'ko';
     f0.actionFrame = 0;
@@ -918,7 +1225,8 @@ function finishRound(
 
   state.phase = 'round_over';
   state.phaseTimer = ROUND_OVER_FRAMES;
-  state.hitstopFrames = 14;
+  state.hitstopFrames = 12;
+  state.koSlowMoFrames = KO_SLOWMO_FRAMES;
   state.projectiles = [];
 
   const koTarget = roundWinner === 0 ? f1 : f0;
@@ -926,18 +1234,18 @@ function finishRound(
     type: 'ko',
     winner: roundWinner,
     x: koTarget.x,
-    y: koTarget.y + toFixed(40),
+    y: koTarget.y + toFixed(42),
   });
 }
 
 /**
- * Pure deterministic 60 FPS simulation step.
- * Mutates `state` in place (call `cloneGameState` first for snapshots) and returns presentation events.
+ * Pure deterministic 60 FPS simulation step with one-way platform collision and anime fighter feel.
  */
 export function stepSimulation(
   state: GameState,
   rawInputs: readonly [FrameInput, FrameInput],
   roster: Record<string, FighterDef>,
+  stages?: Record<string, StageDef>,
 ): SimEvent[] {
   const events: SimEvent[] = [];
   const f0 = state.fighters[0];
@@ -945,6 +1253,7 @@ export function stepSimulation(
   const def0 = getDef(roster, f0.fighterId);
   const def1 = getDef(roster, f1.fighterId);
   const defs: readonly [FighterDef, FighterDef] = [def0, def1];
+  const platforms = getStagePlatforms(state.stageId, stages);
 
   state.frame += 1;
 
@@ -955,8 +1264,8 @@ export function stepSimulation(
   pushInputHistory(f1, in1);
 
   if (state.phase === 'fighting') {
-    updateAttackBuffer(f0, def0);
-    updateAttackBuffer(f1, def1);
+    updateInputBuffers(f0, def0);
+    updateInputBuffers(f1, def1);
   }
 
   // Super Flash dramatic freeze.
@@ -975,7 +1284,6 @@ export function stepSimulation(
     return events;
   }
 
-  // Match phase orchestration.
   if (state.phase === 'intro') {
     state.phaseTimer -= 1;
     f0.actionFrame += 1;
@@ -989,11 +1297,18 @@ export function stepSimulation(
 
   if (state.phase === 'round_over') {
     state.phaseTimer -= 1;
-    f0.actionFrame += 1;
-    f1.actionFrame += 1;
-    stepFighterPhysics(f0, def0, events);
-    stepFighterPhysics(f1, def1, events);
-    resolvePushboxes(f0, def0, f1, def1);
+    const shouldStepSlow = state.koSlowMoFrames <= 0 || state.koSlowMoFrames % 3 === 0;
+    if (state.koSlowMoFrames > 0) {
+      state.koSlowMoFrames -= 1;
+    }
+
+    if (shouldStepSlow) {
+      f0.actionFrame += 1;
+      f1.actionFrame += 1;
+      stepFighterPhysics(f0, def0, platforms, events);
+      stepFighterPhysics(f1, def1, platforms, events);
+      resolvePushboxes(f0, def0, f1, def1);
+    }
 
     if (state.phaseTimer <= 0) {
       if (f0.roundsWon >= ROUNDS_TO_WIN) {
@@ -1026,21 +1341,19 @@ export function stepSimulation(
   stepFighterBehavior(state, f0, f1, def0, events);
   stepFighterBehavior(state, f1, f0, def1, events);
 
-  stepFighterPhysics(f0, def0, events);
-  stepFighterPhysics(f1, def1, events);
+  stepFighterPhysics(f0, def0, platforms, events);
+  stepFighterPhysics(f1, def1, platforms, events);
   resolvePushboxes(f0, def0, f1, def1);
 
   stepProjectiles(state);
   resolveCombatHits(state, defs, events);
 
-  // Training mode never ends the match on KO; keep HP >= 1.
   if (state.trainingMode) {
     if (f0.hp <= 0) f0.hp = f0.maxHp;
     if (f1.hp <= 0) f1.hp = f1.maxHp;
     return events;
   }
 
-  // Check KO or Timeout.
   if (f0.hp <= 0 || f1.hp <= 0) {
     const winner: PlayerIndex | -1 =
       f0.hp <= 0 && f1.hp <= 0 ? -1 : f0.hp <= 0 ? 1 : 0;

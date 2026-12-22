@@ -1,4 +1,3 @@
-import { STAGE_FLOOR_SCREEN_Y } from '@engine/core/constants';
 import { fromFixed } from '@engine/math/fixed';
 import type { ElementType } from '@engine/types/fighter';
 import type { GameState, SimEvent } from '@engine/types/state';
@@ -14,6 +13,7 @@ interface Particle {
   life: number;
   maxLife: number;
   gravity: number;
+  streak?: boolean;
 }
 
 interface Shockwave {
@@ -24,6 +24,7 @@ interface Shockwave {
   color: string;
   life: number;
   maxLife: number;
+  ellipseRatio?: number;
 }
 
 interface FloatingPopup {
@@ -48,7 +49,9 @@ const ELEMENT_COLORS: Record<ElementType, string> = {
 };
 
 /**
- * Presentation-only pixel VFX system (sparks, shockwaves, Weakness Break shatter, floating numbers).
+ * Presentation-only pixel VFX system:
+ * directional hit streaks, Perfect Guard golden parries, Weakness Break shatters,
+ * double-jump / platform-land rings, SAM embers, and crisp floating popups.
  */
 export class VfxManager {
   private readonly particles: Particle[] = [];
@@ -64,14 +67,48 @@ export class VfxManager {
     this.flashAlpha = 0;
   }
 
-  handleEvents(events: readonly SimEvent[], camera: FightingCamera): void {
+  handleEvents(
+    events: readonly SimEvent[],
+    camera: FightingCamera,
+    floorImageY: number,
+  ): void {
     for (const ev of events) {
       switch (ev.type) {
+        case 'perfect_guard': {
+          const wx = fromFixed(ev.x);
+          const wy = floorImageY - fromFixed(ev.y);
+          this.spawnBurst(wx, wy, '#fef08a', 20, 5.4, 3, true);
+          this.spawnBurst(wx, wy, '#67e8f9', 12, 4.0, 2, false);
+          this.waves.push({
+            x: wx,
+            y: wy,
+            radius: 6,
+            maxRadius: 52,
+            color: '#fef08a',
+            life: 16,
+            maxLife: 16,
+          });
+          this.popups.push({
+            x: wx,
+            y: wy - 26,
+            vy: -0.75,
+            text: 'PERFECT GUARD! +1 SP',
+            color: '#fef08a',
+            life: 44,
+            maxLife: 44,
+            big: true,
+          });
+          this.flashColor = '#fef08a';
+          this.flashAlpha = 0.28;
+          camera.triggerShake(5.5);
+          break;
+        }
+
         case 'hit': {
           const wx = fromFixed(ev.x);
-          const wy = STAGE_FLOOR_SCREEN_Y - fromFixed(ev.y);
+          const wy = floorImageY - fromFixed(ev.y);
           if (ev.blocked) {
-            this.spawnBurst(wx, wy, '#7dd3fc', 8, 3.2, 2);
+            this.spawnBurst(wx, wy, '#7dd3fc', 9, 3.4, 2, true);
             this.waves.push({
               x: wx,
               y: wy,
@@ -94,13 +131,21 @@ export class VfxManager {
             camera.triggerShake(2.5);
           } else {
             const col = ELEMENT_COLORS[ev.element];
-            this.spawnBurst(wx, wy, col, ev.heavy ? 18 : 10, ev.heavy ? 5.2 : 3.6, ev.heavy ? 3 : 2);
-            this.spawnBurst(wx, wy, '#ffffff', 5, 2.8, 2);
+            this.spawnBurst(
+              wx,
+              wy,
+              col,
+              ev.heavy ? 20 : 12,
+              ev.heavy ? 5.6 : 3.8,
+              ev.heavy ? 3 : 2,
+              true,
+            );
+            this.spawnBurst(wx, wy, '#ffffff', 6, 3.0, 2, true);
             this.waves.push({
               x: wx,
               y: wy,
               radius: 5,
-              maxRadius: ev.heavy ? 36 : 22,
+              maxRadius: ev.heavy ? 38 : 22,
               color: col,
               life: 12,
               maxLife: 12,
@@ -108,81 +153,123 @@ export class VfxManager {
             this.popups.push({
               x: wx,
               y: wy - 18,
-              vy: -0.85,
+              vy: -0.9,
               text: `-${ev.damage}`,
               color: ev.heavy ? '#fde047' : '#ffffff',
               life: 32,
               maxLife: 32,
               big: ev.heavy,
             });
-            camera.triggerShake(ev.heavy ? 6.5 : 3.2);
+            camera.triggerShake(ev.heavy ? 6.8 : 3.4);
           }
           break;
         }
 
         case 'weakness_break': {
           const wx = fromFixed(ev.x);
-          const wy = STAGE_FLOOR_SCREEN_Y - fromFixed(ev.y);
+          const wy = floorImageY - fromFixed(ev.y);
           const col = ELEMENT_COLORS[ev.element];
-          this.spawnBurst(wx, wy, '#fef08a', 24, 6.6, 3);
-          this.spawnBurst(wx, wy, col, 22, 5.8, 4);
+          this.spawnBurst(wx, wy, '#fef08a', 26, 6.8, 3, true);
+          this.spawnBurst(wx, wy, col, 24, 6.0, 4, true);
           this.waves.push({
             x: wx,
             y: wy,
             radius: 8,
-            maxRadius: 72,
+            maxRadius: 80,
             color: '#fef08a',
-            life: 20,
-            maxLife: 20,
+            life: 22,
+            maxLife: 22,
           });
           this.popups.push({
             x: wx,
-            y: wy - 32,
+            y: wy - 34,
             vy: -0.65,
             text: `WEAKNESS BREAK! -${ev.bonusDamage}`,
             color: '#fde047',
-            life: 52,
-            maxLife: 52,
+            life: 54,
+            maxLife: 54,
             big: true,
           });
           this.flashColor = '#fef08a';
-          this.flashAlpha = 0.55;
+          this.flashAlpha = 0.52;
           camera.triggerShake(11);
+          camera.triggerZoomPulse(1.04);
           break;
         }
 
         case 'super_flash': {
           this.flashColor = ev.isInstall ? '#ff7a1f' : '#34d399';
-          this.flashAlpha = 0.45;
+          this.flashAlpha = 0.42;
           camera.triggerShake(8);
+          camera.triggerZoomPulse(1.045);
           break;
         }
 
-        case 'dash':
-        case 'jump':
+        case 'jump': {
+          const wx = fromFixed(ev.x);
+          const wy = floorImageY - fromFixed(ev.y);
+          if (ev.doubleJump) {
+            // Crisp holographic air-jump ring under boots!
+            this.waves.push({
+              x: wx,
+              y: wy - 2,
+              radius: 4,
+              maxRadius: 24,
+              color: '#67e8f9',
+              life: 14,
+              maxLife: 14,
+              ellipseRatio: 0.35,
+            });
+            this.spawnBurst(wx, wy - 2, '#67e8f9', 8, 2.6, 2, false);
+          } else {
+            this.spawnBurst(wx, wy - 2, '#cbd5e1', 5, 2.0, 2, false);
+          }
+          break;
+        }
+
+        case 'dash': {
+          const wx = fromFixed(ev.x);
+          const wy = floorImageY - fromFixed(ev.y) - (ev.air ? 30 : 6);
+          this.spawnBurst(wx, wy, ev.air ? '#5eead4' : '#cbd5e1', 8, 2.8, 2, true);
+          break;
+        }
+
         case 'land': {
           const wx = fromFixed(ev.x);
-          const wy = STAGE_FLOOR_SCREEN_Y - fromFixed(ev.y);
-          this.spawnBurst(wx, wy - 2, '#cbd5e1', 5, 2.1, 2);
+          const wy = floorImageY - fromFixed(ev.y);
+          this.spawnBurst(wx, wy - 2, ev.onPlatform ? '#fde68a' : '#cbd5e1', 6, 2.2, 2, false);
+          if (ev.onPlatform) {
+            this.waves.push({
+              x: wx,
+              y: wy,
+              radius: 4,
+              maxRadius: 22,
+              color: '#67e8f9',
+              life: 12,
+              maxLife: 12,
+              ellipseRatio: 0.25,
+            });
+          }
           break;
         }
 
         case 'ko': {
           const wx = fromFixed(ev.x);
-          const wy = STAGE_FLOOR_SCREEN_Y - fromFixed(ev.y);
-          this.spawnBurst(wx, wy, '#fb7185', 28, 6.2, 3);
+          const wy = floorImageY - fromFixed(ev.y);
+          this.spawnBurst(wx, wy, '#fb7185', 30, 6.4, 3, true);
           this.waves.push({
             x: wx,
             y: wy,
             radius: 10,
-            maxRadius: 96,
+            maxRadius: 100,
             color: '#f43f5e',
-            life: 26,
-            maxLife: 26,
+            life: 28,
+            maxLife: 28,
           });
           this.flashColor = '#ffffff';
-          this.flashAlpha = 0.65;
+          this.flashAlpha = 0.62;
           camera.triggerShake(12);
+          camera.triggerZoomPulse(1.05);
           break;
         }
 
@@ -192,17 +279,16 @@ export class VfxManager {
     }
   }
 
-  update(state: Readonly<GameState>): void {
-    // Emit ambient SAM fire embers on any fighter in Enhanced/Install mode.
+  update(state: Readonly<GameState>, floorImageY: number): void {
     for (const f of state.fighters) {
       if (f.enhancedFrames > 0 && state.frame % 3 === 0) {
-        const fx = fromFixed(f.x) + (Math.random() - 0.5) * 34;
-        const fy = STAGE_FLOOR_SCREEN_Y - fromFixed(f.y) - 10 - Math.random() * 54;
+        const fx = fromFixed(f.x) + (Math.random() - 0.5) * 38;
+        const fy = floorImageY - fromFixed(f.y) - 10 - Math.random() * 58;
         this.particles.push({
           x: fx,
           y: fy,
           vx: (Math.random() - 0.5) * 1.1,
-          vy: -0.9 - Math.random() * 1.4,
+          vy: -1.0 - Math.random() * 1.5,
           size: Math.random() > 0.5 ? 3 : 2,
           color: Math.random() > 0.35 ? '#ff7a1f' : '#fde047',
           life: 22,
@@ -227,7 +313,7 @@ export class VfxManager {
       if (!w) continue;
       w.life -= 1;
       const t = 1 - w.life / w.maxLife;
-      w.radius = 6 + (w.maxRadius - 6) * t;
+      w.radius = 5 + (w.maxRadius - 5) * t;
       if (w.life <= 0) this.waves.splice(i, 1);
     }
 
@@ -241,37 +327,47 @@ export class VfxManager {
     }
 
     if (this.flashAlpha > 0.01) {
-      this.flashAlpha *= 0.86;
+      this.flashAlpha *= 0.85;
     } else {
       this.flashAlpha = 0;
     }
   }
 
   renderWorld(ctx: CanvasRenderingContext2D, camX: number, camY: number): void {
-    // Shockwave rings
     for (const w of this.waves) {
       const alpha = Math.max(0, w.life / w.maxLife);
       ctx.save();
-      ctx.globalAlpha = alpha * 0.9;
+      ctx.globalAlpha = alpha * 0.92;
       ctx.strokeStyle = w.color;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(Math.round(w.x - camX), Math.round(w.y - camY), Math.round(w.radius), 0, Math.PI * 2);
+      const rx = Math.round(w.radius);
+      const ry = Math.max(2, Math.round(w.radius * (w.ellipseRatio ?? 1)));
+      ctx.ellipse(Math.round(w.x - camX), Math.round(w.y - camY), rx, ry, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Crisp square pixel particles
     for (const p of this.particles) {
       const alpha = Math.max(0, p.life / p.maxLife);
+      const sx = Math.round(p.x - camX);
+      const sy = Math.round(p.y - camY);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(Math.round(p.x - camX), Math.round(p.y - camY), p.size, p.size);
+      if (p.streak) {
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1, p.size - 1);
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(Math.round(sx - p.vx * 2.2), Math.round(sy - p.vy * 2.2));
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(sx, sy, p.size, p.size);
+      }
       ctx.restore();
     }
 
-    // Floating damage & Break popups
     for (const pop of this.popups) {
       const alpha = Math.min(1, (pop.life / pop.maxLife) * 1.6);
       ctx.save();
@@ -280,7 +376,7 @@ export class VfxManager {
       ctx.textAlign = 'center';
       const px = Math.round(pop.x - camX);
       const py = Math.round(pop.y - camY);
-      ctx.fillStyle = '#090d16';
+      ctx.fillStyle = '#070b15';
       ctx.fillText(pop.text, px + 1, py + 1);
       ctx.fillStyle = pop.color;
       ctx.fillText(pop.text, px, py);
@@ -304,20 +400,22 @@ export class VfxManager {
     count: number,
     speed: number,
     size: number,
+    streak: boolean,
   ): void {
     for (let i = 0; i < count; i++) {
-      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
-      const spd = speed * (0.45 + Math.random() * 0.75);
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+      const spd = speed * (0.45 + Math.random() * 0.78);
       this.particles.push({
         x,
         y,
         vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd - 0.8,
+        vy: Math.sin(angle) * spd - 0.7,
         size,
         color,
-        life: 12 + Math.floor(Math.random() * 12),
-        maxLife: 24,
-        gravity: 0.14,
+        life: 11 + Math.floor(Math.random() * 12),
+        maxLife: 23,
+        gravity: streak ? 0.06 : 0.14,
+        streak,
       });
     }
   }

@@ -2,6 +2,8 @@ import type { FighterDef } from '../types/fighter';
 import type { FighterState, GameState, PlayerIndex, ProjectileState } from '../types/state';
 import {
   INPUT_HISTORY_LENGTH,
+  MAX_AIR_DASHES,
+  MAX_AIR_JUMPS,
   MAX_ENERGY,
   MAX_SP,
   P1_SPAWN_X,
@@ -13,6 +15,7 @@ import {
 
 export interface CreateMatchOptions {
   seed?: number;
+  stageId?: string;
   trainingMode?: boolean;
   skipIntro?: boolean;
 }
@@ -32,6 +35,14 @@ export function createFighterState(
     vx: 0,
     vy: 0,
     facing: playerIndex === 0 ? 1 : -1,
+    grounded: true,
+    standingPlatformId: null,
+    dropThroughFrames: 0,
+    coyoteFrames: 0,
+    jumpBufferFrames: 0,
+    airJumpsRemaining: MAX_AIR_JUMPS,
+    airDashesRemaining: MAX_AIR_DASHES,
+    guardJustPressedFrames: 0,
     hp: def.maxHp,
     maxHp: def.maxHp,
     toughness: def.maxToughness,
@@ -69,11 +80,13 @@ export function createInitialGameState(
   return {
     frame: 0,
     rngState: (options.seed ?? 0x57a44a11) >>> 0,
+    stageId: options.stageId ?? 'penacony',
     phase: skipIntro ? 'fighting' : 'intro',
     phaseTimer: skipIntro ? 0 : ROUND_INTRO_FRAMES,
     roundNumber: 1,
     roundTimerFrames: ROUND_DURATION_FRAMES,
     hitstopFrames: 0,
+    koSlowMoFrames: 0,
     superFlashFrames: 0,
     superFlashOwner: -1,
     superFlashMoveName: '',
@@ -100,6 +113,7 @@ export function resetRoundState(
   state.phaseTimer = ROUND_INTRO_FRAMES;
   state.roundTimerFrames = ROUND_DURATION_FRAMES;
   state.hitstopFrames = 0;
+  state.koSlowMoFrames = 0;
   state.superFlashFrames = 0;
   state.superFlashOwner = -1;
   state.superFlashMoveName = '';
@@ -119,6 +133,14 @@ function cloneFighter(f: FighterState): FighterState {
     vx: f.vx,
     vy: f.vy,
     facing: f.facing,
+    grounded: f.grounded,
+    standingPlatformId: f.standingPlatformId,
+    dropThroughFrames: f.dropThroughFrames,
+    coyoteFrames: f.coyoteFrames,
+    jumpBufferFrames: f.jumpBufferFrames,
+    airJumpsRemaining: f.airJumpsRemaining,
+    airDashesRemaining: f.airDashesRemaining,
+    guardJustPressedFrames: f.guardJustPressedFrames,
     hp: f.hp,
     maxHp: f.maxHp,
     toughness: f.toughness,
@@ -179,11 +201,13 @@ export function cloneGameState(state: GameState): GameState {
   return {
     frame: state.frame,
     rngState: state.rngState,
+    stageId: state.stageId,
     phase: state.phase,
     phaseTimer: state.phaseTimer,
     roundNumber: state.roundNumber,
     roundTimerFrames: state.roundTimerFrames,
     hitstopFrames: state.hitstopFrames,
+    koSlowMoFrames: state.koSlowMoFrames,
     superFlashFrames: state.superFlashFrames,
     superFlashOwner: state.superFlashOwner,
     superFlashMoveName: state.superFlashMoveName,
@@ -225,11 +249,13 @@ export function hashGameState(state: GameState): number {
   let h = 0x811c9dc5;
   h = fnvMixInt(h, state.frame);
   h = fnvMixInt(h, state.rngState);
+  h = fnvMixStr(h, state.stageId);
   h = fnvMixStr(h, state.phase);
   h = fnvMixInt(h, state.phaseTimer);
   h = fnvMixInt(h, state.roundNumber);
   h = fnvMixInt(h, state.roundTimerFrames);
   h = fnvMixInt(h, state.hitstopFrames);
+  h = fnvMixInt(h, state.koSlowMoFrames);
   h = fnvMixInt(h, state.superFlashFrames);
   h = fnvMixInt(h, state.superFlashOwner);
   h = fnvMixInt(h, state.winner);
@@ -242,6 +268,14 @@ export function hashGameState(state: GameState): number {
     h = fnvMixInt(h, f.vx);
     h = fnvMixInt(h, f.vy);
     h = fnvMixInt(h, f.facing);
+    h = fnvMixInt(h, f.grounded ? 1 : 0);
+    h = fnvMixStr(h, f.standingPlatformId ?? '');
+    h = fnvMixInt(h, f.dropThroughFrames);
+    h = fnvMixInt(h, f.coyoteFrames);
+    h = fnvMixInt(h, f.jumpBufferFrames);
+    h = fnvMixInt(h, f.airJumpsRemaining);
+    h = fnvMixInt(h, f.airDashesRemaining);
+    h = fnvMixInt(h, f.guardJustPressedFrames);
     h = fnvMixInt(h, f.hp);
     h = fnvMixInt(h, f.toughness);
     h = fnvMixInt(h, f.toughnessRegenCooldown);

@@ -1,4 +1,3 @@
-import { STAGE_FLOOR_SCREEN_Y } from '@engine/core/constants';
 import { fromFixed } from '@engine/math/fixed';
 import type { FighterDef } from '@engine/types/fighter';
 import type { FighterState, ProjectileState } from '@engine/types/state';
@@ -12,13 +11,14 @@ export function renderProceduralFighter(
   ctx: CanvasRenderingContext2D,
   fighter: FighterState,
   def: FighterDef,
+  floorImageY: number,
   camX: number,
   camY: number,
   globalFrame: number,
 ): void {
   const screenX = Math.round(fromFixed(fighter.x) - camX);
-  const footY = Math.round(STAGE_FLOOR_SCREEN_Y - fromFixed(fighter.y) - camY);
-  const groundY = Math.round(STAGE_FLOOR_SCREEN_Y - camY);
+  const footY = Math.round(floorImageY - fromFixed(fighter.y) - camY);
+  const groundY = Math.round(floorImageY - camY);
 
   // 1. Ground contact shadow (shrinks with jump height).
   const alt = fromFixed(fighter.y);
@@ -589,12 +589,13 @@ function drawPixelRect(
 export function renderProjectile(
   ctx: CanvasRenderingContext2D,
   proj: ProjectileState,
+  floorImageY: number,
   camX: number,
   camY: number,
   globalFrame: number,
 ): void {
   const sx = Math.round(fromFixed(proj.x) - camX);
-  const sy = Math.round(STAGE_FLOOR_SCREEN_Y - fromFixed(proj.y) - camY);
+  const sy = Math.round(floorImageY - fromFixed(proj.y) - camY);
   const w = Math.round(fromFixed(proj.width));
   const h = Math.round(fromFixed(proj.height));
 

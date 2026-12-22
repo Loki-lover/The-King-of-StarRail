@@ -61,9 +61,14 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
 
   it('supports Guarding and triggers Weakness Break when Toughness hits 0', () => {
     const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, { skipIntro: true });
-    state.fighters[0].x = toFixed(440);
-    state.fighters[1].x = toFixed(488);
+    state.fighters[0].x = toFixed(320);
+    state.fighters[1].x = toFixed(368);
     state.fighters[1].toughness = 18; // Close to breaking!
+
+    // Hold GUARD for 7 frames first so the 6-frame Perfect Guard window expires (testing standard Guard!)
+    for (let i = 0; i < 7; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.GUARD], FIGHTER_ROSTER);
+    }
 
     // P2 holds GUARD while P1 uses Skill (high guard toughness damage = 24 > 18!)
     stepSimulation(state, [InputBits.SKILL, InputBits.GUARD], FIGHTER_ROSTER);

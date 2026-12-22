@@ -6,6 +6,7 @@ import { type FrameInput, InputBits } from '../src/engine/types/input';
 import { DANHENG_DEF } from '../src/game/data/danheng';
 import { FIREFLY_DEF } from '../src/game/data/firefly';
 import { FIGHTER_ROSTER } from '../src/game/data/roster';
+import { STAGE_MAP } from '../src/game/data/stages';
 
 function scriptP0Input(frame: number): FrameInput {
   if (frame < 20) return InputBits.RIGHT;
@@ -36,8 +37,9 @@ describe('GGPO-style Rollback Netcode Engine', () => {
       skipIntro: true,
     });
 
-    const cleanEngine = new RollbackEngine(initial, FIGHTER_ROSTER);
+    const cleanEngine = new RollbackEngine(initial, FIGHTER_ROSTER, { stages: STAGE_MAP });
     const peerEngine = new RollbackEngine(initial, FIGHTER_ROSTER, {
+      stages: STAGE_MAP,
       localPlayer: 0,
       config: { inputDelay: 0, maxRollbackFrames: 24 },
     });
@@ -74,13 +76,15 @@ describe('GGPO-style Rollback Netcode Engine', () => {
     const latency = 5;
     const transport = new MockLatencyTransportPair(latency);
 
-    const authoritative = new RollbackEngine(initial, FIGHTER_ROSTER);
+    const authoritative = new RollbackEngine(initial, FIGHTER_ROSTER, { stages: STAGE_MAP });
     const peerA = new RollbackEngine(initial, FIGHTER_ROSTER, {
+      stages: STAGE_MAP,
       localPlayer: 0,
       transport: transport.endpointA,
       config: { inputDelay: 0, maxRollbackFrames: 20, inputRedundancy: 10, checksumInterval: 20 },
     });
     const peerB = new RollbackEngine(initial, FIGHTER_ROSTER, {
+      stages: STAGE_MAP,
       localPlayer: 1,
       transport: transport.endpointB,
       config: { inputDelay: 0, maxRollbackFrames: 20, inputRedundancy: 10, checksumInterval: 20 },

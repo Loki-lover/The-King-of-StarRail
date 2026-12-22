@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { stepSimulation } from '../src/engine/core/simulation';
+import { createInitialGameState } from '../src/engine/core/stateFactory';
+import { toFixed } from '../src/engine/math/fixed';
+import { InputBits } from '../src/engine/types/input';
+import { DANHENG_DEF } from '../src/game/data/danheng';
+import { FIREFLY_DEF } from '../src/game/data/firefly';
+import { FIGHTER_ROSTER } from '../src/game/data/roster';
+import { PENACONY_STAGE, STAGE_MAP } from '../src/game/data/stages';
+
+describe('Jumpable Platforms & Combat Feel Upgrades', () => {
+  it('jumps up through a one-way platform, lands cleanly on top, and drops through via DOWN+GUARD', () => {
+    const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, {
+      stageId: 'penacony',
+      skipIntro: true,
+    });
+    const leftPlat = PENACONY_STAGE.platforms[0]!;
+    // Stand directly underneath the left elevated platform!
+    state.fighters[0].x = leftPlat.x + Math.trunc(leftPlat.width / 2);
+    state.fighters[0].y = 0;
+
+    // Hold UP to full-hop straight up through the one-way platform!
+    for (let f = 0; f < 40; f++) {
+      const inp = f < 22 ? InputBits.UP : InputBits.NONE;
+      stepSimulation(state, [inp, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+      if (state.fighters[0].standingPlatformId === leftPlat.id) {
+        break;
+      }
+    }
+
+    expect(state.fighters[0].grounded).toBe(true);
+    expect(state.fighters[0].standingPlatformId).toBe(leftPlat.id);
+    expect(state.fighters[0].y).toBe(leftPlat.y);
+
+    // Drop cleanly through the elevated platform via DOWN + GUARD!
+    stepSimulation(state, [InputBits.DOWN | InputBits.GUARD, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    expect(state.fighters[0].grounded).toBe(false);
+    expect(state.fighters[0].standingPlatformId).toBeNull();
+
+    // Fall back down to the main stage floor (y === 0).
+    for (let f = 0; f < 30; f++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+      if (state.fighters[0].grounded) break;
+    }
+    expect(state.fighters[0].grounded).toBe(true);
+    expect(state.fighters[0].y).toBe(0);
+    expect(state.fighters[0].standingPlatformId).toBeNull();
+  });
+
+  it('supports Mid-Air Double Jump and Mid-Air Dash and refreshes both upon landing', () => {
+    const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, {
+      stageId: 'penacony',
+      skipIntro: true,
+    });
+    state.fighters[0].x = toFixed(340);
+
+    // First jump
+    for (let f = 0; f < 10; f++) {
+      stepSimulation(state, [InputBits.UP, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    }
+    expect(state.fighters[0].grounded).toBe(false);
+    expect(state.fighters[0].airJumpsRemaining).toBe(1);
+
+    // Release UP for 1 frame, then press UP again for Double Jump!
+    stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    const evsJump = stepSimulation(state, [InputBits.UP, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    expect(evsJump.some((e) => e.type === 'jump' && e.doubleJump)).toBe(true);
+    expect(state.fighters[0].airJumpsRemaining).toBe(0);
+
+    // Execute Mid-Air Dash via RIGHT + GUARD!
+    const evsDash = stepSimulation(
+      state,
+      [InputBits.RIGHT | InputBits.GUARD, InputBits.NONE],
+      FIGHTER_ROSTER,
+      STAGE_MAP,
+    );
+    expect(evsDash.some((e) => e.type === 'dash' && e.air)).toBe(true);
+    expect(state.fighters[0].airDashesRemaining).toBe(0);
+
+    // Wait until landing on floor or platform -> air resources refresh!
+    for (let f = 0; f < 80; f++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+      if (state.fighters[0].grounded) break;
+    }
+    expect(state.fighters[0].grounded).toBe(true);
+    expect(state.fighters[0].airJumpsRemaining).toBe(1);
+    expect(state.fighters[0].airDashesRemaining).toBe(1);
+  });
+
+  it('triggers Perfect Guard with 0 chip damage, 0 toughness loss, +1 SP, and +18 Energy', () => {
+    const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, {
+      stageId: 'penacony',
+      skipIntro: true,
+    });
+    state.fighters[0].x = toFixed(320);
+    state.fighters[1].x = toFixed(366);
+    state.fighters[1].sp = 2;
+    state.fighters[1].energy = 10;
+    const initialHp = state.fighters[1].hp;
+    const initialTough = state.fighters[1].toughness;
+
+    // P1 starts light_1 (hits on frame 5)
+    stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+
+    // P2 taps GUARD right before impact (within 6-frame Perfect Guard window!)
+    let parried = false;
+    for (let f = 0; f < 6; f++) {
+      const evs = stepSimulation(
+        state,
+        [InputBits.NONE, InputBits.GUARD],
+        FIGHTER_ROSTER,
+        STAGE_MAP,
+      );
+      if (evs.some((e) => e.type === 'perfect_guard')) {
+        parried = true;
+        break;
+      }
+    }
+
+    expect(parried).toBe(true);
+    expect(state.fighters[1].hp).toBe(initialHp);
+    expect(state.fighters[1].toughness).toBe(initialTough);
+    expect(state.fighters[1].sp).toBe(3);
+    expect(state.fighters[1].energy).toBe(28);
+  });
+});

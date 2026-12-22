@@ -26,7 +26,7 @@ export function getFighterPushbox(fighter: FighterState, def: FighterDef): AABB 
 }
 
 export function getFighterHurtbox(fighter: FighterState, def: FighterDef): AABB {
-  if (fighter.y > 0 || fighter.action === 'airborne') {
+  if (!fighter.grounded || fighter.action === 'airborne') {
     return boxToWorldAABB(fighter.x, fighter.y, fighter.facing, def.airHurtbox);
   }
   if (fighter.action === 'crouch' || fighter.action === 'knockdown') {

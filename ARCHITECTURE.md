@@ -58,16 +58,15 @@ src/
 
 ---
 
-## 4. Nano Banana 像素角色图集接入规范
+## 4. Nano Banana 像素角色图集与跃层舞台管线
 
-所有角色的动作 Key 与参考图 `参考图.png`（流萤 2D 像素战斗人物设计图）一一对应：
+项目内置自动化像素图集切片脚本 `scripts/process_sprites.py`（Python + Pillow）：
+1. 基于 `参考图.png` 的画风与 2.5 头身比例，使用 Nano Banana 生成 `4×3`（12 动作）纯品红底（`#FF00FF`）高精像素图集与 `1:1` 像素头像。
+2. 运行 `python scripts/process_sprites.py` 自动执行：边界洪泛抠图 + 内部封闭品红清理 + 双轮抗紫边去溢色 + 行列山谷分缝（防长剑气/长枪跨格裁切）+ 基于靴子底部质心的脚底锚点锁定，输出统一 `160×160` 透明 PNG 图集与 `manifest.json` 到 `public/assets/sprites/<fighterId>/`。
+3. 舞台背景统一导出为 `720×405`（16:9 整数比例，支持 `640×360` 视口平滑横向与纵向运镜），并在 `src/game/data/stages.ts` 中配置与画面跃层完全像素对齐的 `platforms[]` 单向碰撞面（开启 `F1` 可见绿色虚线碰撞校准线）。
 
+### 标准动作 Key（与 `参考图.png` 对应）
 - **基础移动**：`idle`, `walk_f`, `walk_b`, `dash_f`, `dash_b`, `jump_squat`, `airborne`, `crouch`
 - **战斗攻击**：`light_1`（普攻一）, `light_2`（普攻二）, `heavy`（重击）, `air_attack`（空中击）
 - **技能大招**：`skill`（战技）, `ultimate`（终结技 / 变身）
 - **防御受击**：`guard`, `blockstun`, `hitstun`, `weakness_broken`, `knockdown`, `ko`, `victory`
-
-### 导入新角色美术步骤
-1. 将角色精灵表 PNG 放入 `public/assets/sprites/<fighterId>/sheet.png`（透明背景，角色默认面向右侧，建议单帧 `96x96` 或 `128x128` 像素，通过 `scale` 映射到 `640x360` 逻辑画布）。
-2. 在 `SpriteRegistry` 注册一份 `CharacterSpriteManifest`（声明各动作的裁切矩形 `x, y, w, h` 与脚底锚点 `anchorX, anchorY`）。
-3. `CanvasRenderer` 会自动以 `imageSmoothingEnabled = false` 像素级绘制真实贴图；未配置图集的动作会自动回退到兜底渲染器，方便逐个角色增量替换！

@@ -1,7 +1,14 @@
 import type { FighterDef, MoveId } from '../types/fighter';
 import { type FrameInput, hasInput, InputBits } from '../types/input';
 import type { FighterState } from '../types/state';
-import { DASH_DOUBLE_TAP_WINDOW, INPUT_BUFFER_WINDOW, INPUT_HISTORY_LENGTH } from './constants';
+import {
+  DASH_DOUBLE_TAP_WINDOW,
+  DOUBLE_TAP_DOWN_WINDOW,
+  INPUT_BUFFER_WINDOW,
+  INPUT_HISTORY_LENGTH,
+  JUMP_BUFFER_FRAMES,
+  PERFECT_GUARD_WINDOW,
+} from './constants';
 
 export function pushInputHistory(fighter: FighterState, input: FrameInput): void {
   fighter.inputHistory.push(input);
@@ -30,32 +37,22 @@ export function isHoldingBack(input: FrameInput, facing: 1 | -1): boolean {
   return facing === 1 ? hasInput(input, InputBits.LEFT) : hasInput(input, InputBits.RIGHT);
 }
 
-/**
- * Detects classic fighting-game double-tap forward/back dash within DASH_DOUBLE_TAP_WINDOW frames.
- */
-export function detectDoubleTapDash(fighter: FighterState, forward: boolean): boolean {
-  const dirBit =
-    (forward && fighter.facing === 1) || (!forward && fighter.facing === -1)
-      ? InputBits.RIGHT
-      : InputBits.LEFT;
-
+function detectDoubleTapBit(fighter: FighterState, bit: number, windowFrames: number): boolean {
   const hist = fighter.inputHistory;
   const len = hist.length;
   if (len < 3) return false;
 
-  // Must have just pressed the direction on the current frame.
   const curr = hist[len - 1] ?? 0;
   const prev = hist[len - 2] ?? 0;
-  if (!hasInput(curr, dirBit) || hasInput(prev, dirBit)) {
+  if (!hasInput(curr, bit) || hasInput(prev, bit)) {
     return false;
   }
 
-  // Search backwards for an earlier press followed by release within window.
-  const minIdx = Math.max(0, len - 1 - DASH_DOUBLE_TAP_WINDOW);
+  const minIdx = Math.max(0, len - 1 - windowFrames);
   let sawRelease = false;
   for (let i = len - 2; i >= minIdx; i--) {
     const sample = hist[i] ?? 0;
-    if (!hasInput(sample, dirBit)) {
+    if (!hasInput(sample, bit)) {
       sawRelease = true;
     } else if (sawRelease) {
       return true;
@@ -65,12 +62,48 @@ export function detectDoubleTapDash(fighter: FighterState, forward: boolean): bo
 }
 
 /**
- * Updates buffered attack intent so pressing an attack a few frames early still executes cleanly.
+ * Detects classic fighting-game double-tap forward/back dash within DASH_DOUBLE_TAP_WINDOW frames.
  */
-export function updateAttackBuffer(fighter: FighterState, def: FighterDef): void {
-  const airborne = fighter.y > 0 || fighter.action === 'airborne';
-  let requested: MoveId | null = null;
+export function detectDoubleTapDash(fighter: FighterState, forward: boolean): boolean {
+  const dirBit =
+    (forward && fighter.facing === 1) || (!forward && fighter.facing === -1)
+      ? InputBits.RIGHT
+      : InputBits.LEFT;
+  return detectDoubleTapBit(fighter, dirBit, DASH_DOUBLE_TAP_WINDOW);
+}
 
+/**
+ * Detects double-tap Down to cleanly drop through one-way elevated platforms.
+ */
+export function detectDoubleTapDown(fighter: FighterState): boolean {
+  return detectDoubleTapBit(fighter, InputBits.DOWN, DOUBLE_TAP_DOWN_WINDOW);
+}
+
+/**
+ * Updates attack, jump, and Perfect Guard input buffers so responsive inputs are never dropped.
+ */
+export function updateInputBuffers(fighter: FighterState, def: FighterDef): void {
+  const airborne = !fighter.grounded;
+
+  // Jump input buffer (forgiving landing-jump timing).
+  if (isJustPressed(fighter, InputBits.UP)) {
+    fighter.jumpBufferFrames = JUMP_BUFFER_FRAMES;
+  } else if (fighter.jumpBufferFrames > 0) {
+    fighter.jumpBufferFrames -= 1;
+  }
+
+  // Fresh Guard tap window for Perfect Guard parry!
+  const backBit = fighter.facing === 1 ? InputBits.LEFT : InputBits.RIGHT;
+  if (
+    isJustPressed(fighter, InputBits.GUARD) ||
+    (isJustPressed(fighter, backBit) && fighter.grounded)
+  ) {
+    fighter.guardJustPressedFrames = PERFECT_GUARD_WINDOW;
+  } else if (fighter.guardJustPressedFrames > 0) {
+    fighter.guardJustPressedFrames -= 1;
+  }
+
+  let requested: MoveId | null = null;
   if (isJustPressed(fighter, InputBits.ULTIMATE)) {
     requested = 'ultimate';
   } else if (isJustPressed(fighter, InputBits.SKILL)) {

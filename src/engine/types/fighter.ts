@@ -131,6 +131,8 @@ export interface MoveDef {
   sfx: 'light' | 'heavy' | 'skill' | 'ultimate';
   /** Allow landing to cancel airborne attacks (typical fighting game air normal behavior). */
   cancelOnLand?: boolean;
+  /** Allow jump-cancel on hit to chase launched opponents onto upper platforms! */
+  canJumpCancelOnHit?: boolean;
 }
 
 export interface FighterPalette {

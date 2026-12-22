@@ -1,0 +1,103 @@
+{
+  "cellSize": 160,
+  "cols": 4,
+  "rows": 3,
+  "frames": {
+    "idle": {
+      "x": 0,
+      "y": 0,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "dash_f": {
+      "x": 160,
+      "y": 0,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "airborne": {
+      "x": 320,
+      "y": 0,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "crouch": {
+      "x": 480,
+      "y": 0,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "light_1": {
+      "x": 0,
+      "y": 160,
+      "w": 160,
+      "h": 160,
+      "anchorX": 72,
+      "anchorY": 154
+    },
+    "light_2": {
+      "x": 160,
+      "y": 160,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "heavy": {
+      "x": 320,
+      "y": 160,
+      "w": 160,
+      "h": 160,
+      "anchorX": 66,
+      "anchorY": 154
+    },
+    "air_attack": {
+      "x": 480,
+      "y": 160,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "skill": {
+      "x": 0,
+      "y": 320,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "ultimate": {
+      "x": 160,
+      "y": 320,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "guard": {
+      "x": 320,
+      "y": 320,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    },
+    "hitstun": {
+      "x": 480,
+      "y": 320,
+      "w": 160,
+      "h": 160,
+      "anchorX": 80,
+      "anchorY": 154
+    }
+  }
+}

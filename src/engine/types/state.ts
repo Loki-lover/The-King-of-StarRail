@@ -15,6 +15,17 @@ export interface FighterState {
   vy: Fixed;
   facing: 1 | -1;
 
+  /** Ground & platform traversal state (100% deterministic for rollback). */
+  grounded: boolean;
+  standingPlatformId: string | null;
+  dropThroughFrames: number;
+  coyoteFrames: number;
+  jumpBufferFrames: number;
+  airJumpsRemaining: number;
+  airDashesRemaining: number;
+  /** Tracks fresh Guard press window for Perfect Guard parry! */
+  guardJustPressedFrames: number;
+
   hp: number;
   maxHp: number;
   toughness: number;
@@ -78,11 +89,14 @@ export interface ProjectileState {
 export interface GameState {
   frame: number;
   rngState: number;
+  stageId: string;
   phase: MatchPhase;
   phaseTimer: number;
   roundNumber: number;
   roundTimerFrames: number;
   hitstopFrames: number;
+  /** Dramatic slow-motion finish ticks on KO (deterministic 1/3 cadence). */
+  koSlowMoFrames: number;
   superFlashFrames: number;
   superFlashOwner: PlayerIndex | -1;
   superFlashMoveName: string;
@@ -117,6 +131,13 @@ export type SimEvent =
       element: ElementType;
     }
   | {
+      type: 'perfect_guard';
+      defender: PlayerIndex;
+      attacker: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+    }
+  | {
       type: 'weakness_break';
       attacker: PlayerIndex;
       defender: PlayerIndex;
@@ -143,18 +164,21 @@ export type SimEvent =
       x: Fixed;
       y: Fixed;
       forward: boolean;
+      air: boolean;
     }
   | {
       type: 'jump';
       player: PlayerIndex;
       x: Fixed;
       y: Fixed;
+      doubleJump: boolean;
     }
   | {
       type: 'land';
       player: PlayerIndex;
       x: Fixed;
       y: Fixed;
+      onPlatform: boolean;
     }
   | {
       type: 'ko';

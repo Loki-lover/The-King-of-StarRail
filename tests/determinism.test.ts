@@ -8,6 +8,7 @@ import { ReplayPlayer, ReplayRecorder } from '../src/engine/netcode/replay';
 import { DANHENG_DEF } from '../src/game/data/danheng';
 import { FIREFLY_DEF } from '../src/game/data/firefly';
 import { FIGHTER_ROSTER } from '../src/game/data/roster';
+import { STAGE_MAP } from '../src/game/data/stages';
 
 describe('Deterministic Core Simulation', () => {
   it('computes exact deterministic fixed-point math and PRNG sequences', () => {
@@ -44,8 +45,8 @@ describe('Deterministic Core Simulation', () => {
       expect(in1A).toBe(in1B);
 
       recorder.recordFrame(in0A, in1A);
-      stepSimulation(stateA, [in0A, in1A], FIGHTER_ROSTER);
-      stepSimulation(stateB, [in0B, in1B], FIGHTER_ROSTER);
+      stepSimulation(stateA, [in0A, in1A], FIGHTER_ROSTER, STAGE_MAP);
+      stepSimulation(stateB, [in0B, in1B], FIGHTER_ROSTER, STAGE_MAP);
 
       expect(hashGameState(stateA)).toBe(hashGameState(stateB));
     }
@@ -57,7 +58,7 @@ describe('Deterministic Core Simulation', () => {
       skipIntro: true,
     });
     while (!replay.isFinished()) {
-      stepSimulation(stateC, replay.nextFrame(), FIGHTER_ROSTER);
+      stepSimulation(stateC, replay.nextFrame(), FIGHTER_ROSTER, STAGE_MAP);
     }
 
     expect(hashGameState(stateC)).toBe(hashGameState(stateA));

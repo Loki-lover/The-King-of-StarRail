@@ -3,8 +3,8 @@ import { type FrameInput, InputBits } from '../types/input';
 import type { GameState, PlayerIndex } from '../types/state';
 
 /**
- * Pure deterministic fighting AI controller (uses only GameState + frame hash, zero Math.random).
- * Keeps 1P vs CPU mode deterministic and replayable!
+ * Pure deterministic platform-aware fighting AI controller.
+ * Uses only GameState + frame hash (zero Math.random) so CPU matches remain 100% replayable.
  */
 export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInput {
   if (state.phase !== 'fighting') return InputBits.NONE;
@@ -12,17 +12,17 @@ export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInp
   const me = state.fighters[player];
   const opp = player === 0 ? state.fighters[1] : state.fighters[0];
   const dx = opp.x - me.x;
+  const dy = opp.y - me.y;
   const dist = fpAbs(dx);
   const towardBit = dx >= 0 ? InputBits.RIGHT : InputBits.LEFT;
   const awayBit = dx >= 0 ? InputBits.LEFT : InputBits.RIGHT;
 
-  // Deterministic pseudo-random roll derived from frame + positions.
   const roll =
-    (((state.frame * 2654435761) ^ (me.x >> 4) ^ (opp.x >> 3) ^ (player * 97)) >>> 0) %
+    (((state.frame * 2654435761) ^ (me.x >> 4) ^ (opp.x >> 3) ^ (me.y >> 3) ^ (player * 97)) >>> 0) %
     100;
 
-  // 1. Defensive reaction when opponent is attacking nearby.
-  if (opp.action === 'attack' && dist < toFixed(115) && me.y === 0) {
+  // 1. Defensive reaction (and occasional Perfect Guard!) when opponent attacks nearby on same tier.
+  if (opp.action === 'attack' && dist < toFixed(115) && fpAbs(dy) < toFixed(48) && me.grounded) {
     if (roll < 58) {
       return awayBit | InputBits.GUARD;
     }
@@ -31,17 +31,40 @@ export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInp
     }
   }
 
-  // 2. React to incoming projectile by guarding or jumping!
+  // 2. React to incoming projectile by guarding or jumping onto a platform!
   for (const proj of state.projectiles) {
     if (proj.owner !== player) {
       const pDist = fpAbs(proj.x - me.x);
-      if (pDist < toFixed(110)) {
-        return roll < 55 ? awayBit | InputBits.GUARD : InputBits.UP | towardBit;
+      const pDy = fpAbs(proj.y - (me.y + toFixed(36)));
+      if (pDist < toFixed(115) && pDy < toFixed(46)) {
+        return roll < 50 ? awayBit | InputBits.GUARD : InputBits.UP | towardBit;
       }
     }
   }
 
-  // 3. Chain combo follow-up if we just connected light_1!
+  // 3. Vertical platform chase: opponent is on an elevated platform above us!
+  if (dy > toFixed(48)) {
+    if (me.grounded && state.frame % 14 === 0) {
+      return InputBits.UP | towardBit;
+    }
+    if (!me.grounded && me.vy < toFixed(1.5) && me.airJumpsRemaining > 0 && state.frame % 6 === 0) {
+      return InputBits.UP | towardBit;
+    }
+    return towardBit;
+  }
+
+  // 4. Vertical platform drop / dive attack: we are on a platform above the opponent!
+  if (dy < toFixed(-48)) {
+    if (me.grounded && me.standingPlatformId !== null && dist < toFixed(130) && state.frame % 16 === 0) {
+      return InputBits.DOWN | InputBits.GUARD; // Drop through platform!
+    }
+    if (!me.grounded && dist < toFixed(95) && state.frame % 5 === 0) {
+      return InputBits.HEAVY; // Aerial dive attack onto opponent below!
+    }
+    return towardBit;
+  }
+
+  // 5. Chain combo follow-up if we just connected!
   if (me.action === 'attack' && me.moveHasConnected) {
     if (me.currentMove === 'light_1' && state.frame % 3 === 0) {
       return InputBits.LIGHT;
@@ -51,22 +74,25 @@ export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInp
       if (me.sp >= 1) return InputBits.SKILL;
       return InputBits.HEAVY;
     }
+    if (me.currentMove === 'heavy' && state.frame % 5 === 0) {
+      return InputBits.UP | towardBit; // Jump-cancel pursuit!
+    }
   }
 
-  // 4. Airborne dive attack!
-  if (me.y > toFixed(18) && dist < toFixed(95) && state.frame % 6 === 0) {
+  // 6. Airborne dive attack!
+  if (!me.grounded && dist < toFixed(95) && state.frame % 5 === 0) {
     return InputBits.HEAVY;
   }
 
-  // 5. Close range offense (< 86px).
-  if (dist < toFixed(86)) {
+  // 7. Close range offense (< 88px).
+  if (dist < toFixed(88)) {
     if (me.energy >= 100 && roll < 22 && state.frame % 10 === 0) {
       return InputBits.ULTIMATE;
     }
     if (opp.action === 'weakness_broken' && state.frame % 8 === 0) {
       return me.sp >= 1 ? InputBits.SKILL : InputBits.HEAVY;
     }
-    if (state.frame % 14 === 0) {
+    if (state.frame % 13 === 0) {
       if (roll < 42) return InputBits.LIGHT;
       if (roll < 68) return InputBits.HEAVY;
       if (roll < 88 && me.sp >= 1) return InputBits.SKILL;
@@ -75,18 +101,17 @@ export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInp
     return towardBit;
   }
 
-  // 6. Mid range (86..170px): poke, dash in, or fire Skill!
-  if (dist < toFixed(170)) {
-    if (state.frame % 18 === 0) {
-      if (me.sp >= 1 && roll < 38) return InputBits.SKILL;
-      if (roll < 62) return towardBit | InputBits.GUARD; // Forward dash!
-      if (roll < 78) return InputBits.UP | towardBit;    // Jump-in!
+  // 8. Mid range: poke, dash in, hop onto platforms, or fire Skill!
+  if (dist < toFixed(175)) {
+    if (state.frame % 17 === 0) {
+      if (me.sp >= 1 && roll < 34) return InputBits.SKILL;
+      if (roll < 58) return towardBit | InputBits.GUARD;
+      if (roll < 78) return InputBits.UP | towardBit;
     }
     return towardBit;
   }
 
-  // 7. Far range: close distance (walk or dash).
-  if (state.frame % 24 === 0 && roll < 50) {
+  if (state.frame % 22 === 0 && roll < 52) {
     return towardBit | InputBits.GUARD;
   }
   return towardBit;
