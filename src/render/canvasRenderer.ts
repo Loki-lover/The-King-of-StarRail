@@ -339,18 +339,12 @@ export class CanvasRenderer {
       shakeX = globalFrame % 2 === 0 ? -3 : 3;
     }
 
-    if (fighter.action === 'idle') {
-      const breath = Math.sin(fighter.actionFrame * 0.11);
-      scaleY = 1 + breath * 0.018;
-      scaleX = 1 - breath * 0.012;
-    } else if (fighter.action === 'walk_f' || fighter.action === 'walk_b') {
-      bobY = -Math.abs(Math.round(Math.sin(fighter.actionFrame * 0.34) * 3));
-    } else if (fighter.action === 'jump_squat') {
+    if (fighter.action === 'jump_squat') {
       scaleX = 1.09;
       scaleY = 0.89;
     } else if (fighter.action === 'turn') {
       // Crisp skid brake squash during turnaround pivot!
-      scaleX = fighter.actionFrame <= 2 ? 0.84 : 1.04;
+      scaleX = fighter.actionFrame <= 2 ? 0.86 : 1.04;
       scaleY = fighter.actionFrame <= 2 ? 1.03 : 0.98;
     } else if (fighter.action === 'knockdown' || fighter.action === 'ko') {
       rot = -Math.PI * 0.42;
