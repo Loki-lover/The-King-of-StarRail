@@ -196,7 +196,32 @@ export class CanvasRenderer {
       return fighter.currentMove;
     }
     if (fighter.action === 'airborne') {
-      return fighter.vy >= 0 ? 'jump_up' : 'jump_fall';
+      const vyPx = fromFixed(fighter.vy);
+      if (Math.abs(vyPx) < 2.2 && this.sprites.hasClip(fighter.fighterId, 'jump_apex')) {
+        return 'jump_apex';
+      }
+      return vyPx >= 0 ? 'jump_up' : 'jump_fall';
+    }
+    if (
+      !fighter.grounded &&
+      (fighter.action === 'dash_f' || fighter.action === 'dash_b') &&
+      this.sprites.hasClip(fighter.fighterId, 'air_dash')
+    ) {
+      return 'air_dash';
+    }
+    if (
+      fighter.action === 'blockstun' &&
+      fighter.stunFrames <= 4 &&
+      this.sprites.hasClip(fighter.fighterId, 'parry')
+    ) {
+      return 'parry';
+    }
+    if (
+      fighter.action === 'idle' &&
+      fighter.enhancedFrames > 0 &&
+      this.sprites.hasClip(fighter.fighterId, 'enhanced_idle')
+    ) {
+      return 'enhanced_idle';
     }
     return fighter.action;
   }
@@ -346,7 +371,10 @@ export class CanvasRenderer {
       // Crisp skid brake squash during turnaround pivot!
       scaleX = fighter.actionFrame <= 2 ? 0.86 : 1.04;
       scaleY = fighter.actionFrame <= 2 ? 1.03 : 0.98;
-    } else if (fighter.action === 'knockdown' || fighter.action === 'ko') {
+    } else if (
+      (fighter.action === 'knockdown' || fighter.action === 'ko') &&
+      !this.sprites.hasNativeKnockdown(fighter.fighterId)
+    ) {
       rot = -Math.PI * 0.42;
       bobY = -6;
     }

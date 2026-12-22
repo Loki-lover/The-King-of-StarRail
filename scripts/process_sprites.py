@@ -292,6 +292,9 @@ def pack_cells_into_atlas(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--single-sheet", type=Path, help="Pack a single 4x4 (16-frame) modular sheet into 800x800.")
+    parser.add_argument("--ref-height", type=float, default=0.0, help="Explicit upright body height reference for --single-sheet.")
+    parser.add_argument("--auto-ref-mode", choices=["idle", "stance", "median"], default="median")
     parser.add_argument("--move-sheet", type=Path)
     parser.add_argument("--legacy-move-sheet", type=Path)
     parser.add_argument("--combat-sheet", type=Path)
@@ -305,6 +308,29 @@ def main() -> None:
     parser.add_argument("--legacy-ref-height", type=float, default=0.0)
     parser.add_argument("--tol", type=float, default=105.0)
     args = parser.parse_args()
+
+    if args.single_sheet:
+        cells = extract_grid_cells(args.single_sheet, 4, 4, args.tol)
+        heights = sorted(measure_cell_height(c) for c in cells)
+        if args.ref_height > 0:
+            ref_h = args.ref_height
+        elif args.auto_ref_mode == "idle":
+            ref_h = float(measure_cell_height(cells[0]))
+        elif args.auto_ref_mode == "stance":
+            stance_samples = [measure_cell_height(cells[i]) for i in (1, 2, 3)]
+            ref_h = (sum(stance_samples) / len(stance_samples)) * 1.04
+        else:
+            # 75th-percentile height approximates upright standing height cleanly across action sheets
+            ref_h = float(heights[min(len(heights) - 1, int(len(heights) * 0.72))])
+        scale = args.char_height / max(1.0, ref_h)
+        print(f"Single 4x4 sheet ref_h={ref_h:.1f} (min={heights[0]}, med={heights[len(heights)//2]}, max={heights[-1]}) -> scale={scale:.4f}")
+        named = [(f"f_{i:02d}", cell, scale) for i, cell in enumerate(cells)]
+        meta = pack_cells_into_atlas(named, atlas_cols=4, cell_size=args.cell_size, output_png=args.output)
+        if args.manifest:
+            args.manifest.parent.mkdir(parents=True, exist_ok=True)
+            args.manifest.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        print(f"Packed 16 modular frames -> {args.output} (@ {args.cell_size}px cells)")
+        return
 
     named_cells: list[tuple[str, Image.Image, float]] = []
 

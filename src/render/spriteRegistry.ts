@@ -1,15 +1,14 @@
 /**
- * Data-driven Sprite Sheet Registry designed for Nano Banana generated pixel character sheets.
- *
- * When a character has a registered PNG manifest (e.g. `public/assets/sprites/firefly/sheet.png`),
- * CanvasRenderer automatically renders the sprite sheet frame-accurately with pixel-crisp scaling.
- * Characters without an imported sheet seamlessly fall back to the procedural pixel chibi renderer.
+ * Data-driven Multi-Sheet Sprite Registry supporting high-framerate (128+ frame)
+ * pixel character animations split cleanly across modular 800x800 (4x4 @ 200px) PNG sheets.
  */
 export interface SpriteFrameRect {
   x: number;
   y: number;
   w: number;
   h: number;
+  /** Optional key inside `manifest.sheets` (defaults to 'default'). */
+  sheetKey?: string;
   /** Foot anchor relative to frame top-left in source pixels. Defaults to bottom-center. */
   anchorX?: number;
   anchorY?: number;
@@ -24,17 +23,16 @@ export interface SpriteClipDef {
 
 export interface CharacterSpriteManifest {
   fighterId: string;
-  sheetUrl: string;
+  /** Single-sheet shorthand URL (mapped to sheetKey 'default'). */
+  sheetUrl?: string;
+  /** Modular multi-sheet map (e.g. { move: '...', combat: '...', skill: '...' }). */
+  sheets?: Record<string, string>;
   enhancedSheetUrl?: string;
   portraitUrl?: string;
   /** Logical canvas draw scale (default 1). */
   scale?: number;
-  /**
-   * Animation clips keyed by standard pose IDs matching 参考图.png:
-   * idle, ready, walk_f, walk_b, dash_f, dash_b, jump, crouch,
-   * light_1, light_2, heavy, air_attack, skill, ultimate,
-   * guard, hit, broken, knockdown, ko, victory
-   */
+  /** True when `knockdown` and `ko` clips contain native hand-drawn horizontal ground poses (skip procedural -75° rotation). */
+  hasNativeKnockdown?: boolean;
   clips: Record<string, SpriteClipDef>;
 }
 
@@ -46,10 +44,9 @@ export interface ResolvedSpriteFrame {
 
 interface LoadedManifest {
   manifest: CharacterSpriteManifest;
-  sheet: HTMLImageElement | null;
+  sheets: Map<string, HTMLImageElement>;
   enhancedSheet: HTMLImageElement | null;
   portrait: HTMLImageElement | null;
-  ready: boolean;
 }
 
 export class SpriteRegistry {
@@ -58,19 +55,27 @@ export class SpriteRegistry {
   registerManifest(manifest: CharacterSpriteManifest): void {
     const record: LoadedManifest = {
       manifest,
-      sheet: null,
+      sheets: new Map(),
       enhancedSheet: null,
       portrait: null,
-      ready: false,
     };
     this.entries.set(manifest.fighterId, record);
 
-    const img = new Image();
-    img.onload = () => {
-      record.sheet = img;
-      record.ready = true;
-    };
-    img.src = manifest.sheetUrl;
+    const sheetMap: Record<string, string> = {};
+    if (manifest.sheetUrl) {
+      sheetMap['default'] = manifest.sheetUrl;
+    }
+    if (manifest.sheets) {
+      Object.assign(sheetMap, manifest.sheets);
+    }
+
+    for (const [key, url] of Object.entries(sheetMap)) {
+      const img = new Image();
+      img.onload = () => {
+        record.sheets.set(key, img);
+      };
+      img.src = url;
+    }
 
     if (manifest.enhancedSheetUrl) {
       const enhImg = new Image();
@@ -93,6 +98,14 @@ export class SpriteRegistry {
     return this.entries.get(fighterId)?.portrait ?? null;
   }
 
+  hasClip(fighterId: string, clipKey: string): boolean {
+    return Boolean(this.entries.get(fighterId)?.manifest.clips[clipKey]);
+  }
+
+  hasNativeKnockdown(fighterId: string): boolean {
+    return Boolean(this.entries.get(fighterId)?.manifest.hasNativeKnockdown);
+  }
+
   resolveFrame(
     fighterId: string,
     clipKey: string,
@@ -100,7 +113,7 @@ export class SpriteRegistry {
     enhanced: boolean,
   ): ResolvedSpriteFrame | null {
     const record = this.entries.get(fighterId);
-    if (!record || !record.ready || !record.sheet) return null;
+    if (!record || record.sheets.size === 0) return null;
 
     const clip = record.manifest.clips[clipKey] ?? record.manifest.clips['idle'];
     if (!clip || clip.frames.length === 0) return null;
@@ -112,7 +125,26 @@ export class SpriteRegistry {
     const rect = clip.frames[idx];
     if (!rect) return null;
 
-    const image = enhanced && record.enhancedSheet ? record.enhancedSheet : record.sheet;
+    const key = rect.sheetKey ?? 'default';
+    let image =
+      enhanced && record.enhancedSheet && key === 'default'
+        ? record.enhancedSheet
+        : record.sheets.get(key);
+
+    // Graceful fallback while an auxiliary sheet finishes network load
+    if (!image) {
+      const fallbackClip = record.manifest.clips['idle'];
+      const fallbackRect = fallbackClip?.frames[0];
+      if (!fallbackRect) return null;
+      const fallbackImg = record.sheets.get(fallbackRect.sheetKey ?? 'default');
+      if (!fallbackImg) return null;
+      return {
+        image: fallbackImg,
+        rect: fallbackRect,
+        scale: record.manifest.scale ?? 1,
+      };
+    }
+
     return {
       image,
       rect,
