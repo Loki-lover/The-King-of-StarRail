@@ -57,6 +57,7 @@ function bootstrap(): void {
   const workbench = new AnimationWorkbench(workbenchRoot, renderer.sprites, () => {
     updateToolbarState();
   });
+  const reopenHint = workbench.hydrateFromStorage();
 
   const updateToolbarState = () => {
     const mode = session.getMode();
@@ -286,8 +287,11 @@ function bootstrap(): void {
 
   updateToolbarState();
 
-  // Support opening directly into the Keyframe Workbench via ?studio=1 or #studio
-  if (
+  // Reopen right back into the exact clip after Vite saves spriteManifests.ts, or via ?studio=1 / #studio
+  if (reopenHint) {
+    workbench.show(reopenHint.fighterId, reopenHint.clipKey, reopenHint.banner);
+    updateToolbarState();
+  } else if (
     new URLSearchParams(window.location.search).has('studio') ||
     window.location.hash === '#studio'
   ) {

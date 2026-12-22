@@ -46,17 +46,40 @@ export interface ResolvedSpriteFrame {
 
 interface LoadedManifest {
   manifest: CharacterSpriteManifest;
+  originalClips: Record<string, SpriteClipDef>;
   sheets: Map<string, HTMLImageElement>;
   enhancedSheet: HTMLImageElement | null;
   portrait: HTMLImageElement | null;
+}
+
+function cloneClipDef(clip: SpriteClipDef): SpriteClipDef {
+  return {
+    ticksPerFrame: clip.ticksPerFrame,
+    loop: clip.loop,
+    frames: clip.frames.map((f) => ({ ...f })),
+  };
+}
+
+function cloneClipsRecord(clips: Record<string, SpriteClipDef>): Record<string, SpriteClipDef> {
+  const out: Record<string, SpriteClipDef> = {};
+  for (const [k, v] of Object.entries(clips)) {
+    out[k] = cloneClipDef(v);
+  }
+  return out;
 }
 
 export class SpriteRegistry {
   private readonly entries = new Map<string, LoadedManifest>();
 
   registerManifest(manifest: CharacterSpriteManifest): void {
+    const originalClips = cloneClipsRecord(manifest.clips);
+    const liveManifest: CharacterSpriteManifest = {
+      ...manifest,
+      clips: cloneClipsRecord(manifest.clips),
+    };
     const record: LoadedManifest = {
-      manifest,
+      manifest: liveManifest,
+      originalClips,
       sheets: new Map(),
       enhancedSheet: null,
       portrait: null,
@@ -102,6 +125,47 @@ export class SpriteRegistry {
 
   getManifest(fighterId: string): CharacterSpriteManifest | null {
     return this.entries.get(fighterId)?.manifest ?? null;
+  }
+
+  getOriginalClip(fighterId: string, clipKey: string): SpriteClipDef | null {
+    const clip = this.entries.get(fighterId)?.originalClips[clipKey];
+    return clip ? cloneClipDef(clip) : null;
+  }
+
+  /**
+   * Live-update a clip's keyframes & timing in memory (immediately reflected in live gameplay).
+   */
+  updateClipFrames(
+    fighterId: string,
+    clipKey: string,
+    frames: SpriteFrameRect[],
+    ticksPerFrame?: number,
+    loop?: boolean,
+  ): void {
+    const record = this.entries.get(fighterId);
+    if (!record || frames.length === 0) return;
+    const prev = record.manifest.clips[clipKey] ?? record.originalClips[clipKey];
+    record.manifest.clips[clipKey] = {
+      frames: frames.map((f) => ({ ...f })),
+      ticksPerFrame: Math.max(1, ticksPerFrame ?? prev?.ticksPerFrame ?? 4),
+      loop: loop ?? prev?.loop ?? false,
+    };
+  }
+
+  /** Restore a single clip back to the compiled manifest from disk. */
+  resetClip(fighterId: string, clipKey: string): void {
+    const record = this.entries.get(fighterId);
+    const orig = record?.originalClips[clipKey];
+    if (record && orig) {
+      record.manifest.clips[clipKey] = cloneClipDef(orig);
+    }
+  }
+
+  /** Restore every clip of a fighter back to the compiled manifest from disk. */
+  resetAllClips(fighterId: string): void {
+    const record = this.entries.get(fighterId);
+    if (!record) return;
+    record.manifest.clips = cloneClipsRecord(record.originalClips);
   }
 
   getSheetImage(fighterId: string, sheetKey = 'default'): HTMLImageElement | null {

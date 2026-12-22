@@ -10,11 +10,30 @@ interface EditableFrame {
   note: string;
 }
 
+interface PersistedDraftsPayload {
+  version: 1;
+  liveSync: boolean;
+  drafts: Record<string, EditableFrame[]>;
+}
+
+interface ReopenHint {
+  fighterId: string;
+  clipKey: string;
+  banner?: string;
+}
+
 interface ClipMeta {
   key: string;
   label: string;
   category: 'move' | 'aerial' | 'attack';
 }
+
+type AtlasClickMode = 'replace' | 'insert_after' | 'append';
+type BgMode = 'dark' | 'checker' | 'stage' | 'light';
+
+const STORAGE_KEY = 'kosr.workbench.drafts.v1';
+const REOPEN_KEY = 'kosr.studioReopen.v1';
+const CELL = 200;
 
 const CLIP_CATALOG: readonly ClipMeta[] = [
   // 基础移动
@@ -63,11 +82,24 @@ const SHEET_LABELS: Record<string, string> = {
 const SPEED_PRESETS = [0.1, 0.25, 0.5, 1.0, 1.5, 2.0] as const;
 const QUICK_NOTE_TAGS = ['需重绘', '动作不连贯', '比例偏大', '位置偏了', '建议删掉', '需加快', '需放慢'] as const;
 
-type BgMode = 'dark' | 'checker' | 'stage' | 'light';
+function cloneFrames(frames: EditableFrame[]): EditableFrame[] {
+  return frames.map((f) => ({
+    rect: { ...f.rect },
+    ticks: f.ticks,
+    enabled: f.enabled,
+    note: f.note,
+  }));
+}
 
 /**
  * Interactive Sprite Keyframe Debug Workbench (`动作关键帧调试工作台`).
- * Shares live SpriteRegistry images and fighter move definitions with zero duplication.
+ *
+ * Capabilities:
+ * - Free add / insert / duplicate / delete / reorder / replace keyframes across all 128 frames
+ * - Live real-time apply directly into SpriteRegistry (changes immediately take effect in gameplay)
+ * - Automatic `localStorage` persistence across refreshes
+ * - One-click write back into `src/render/spriteManifests.ts` via Vite dev middleware
+ * - Frame-accurate 0.05x-3.0x speed preview, onion skin, ruler guides, hitbox sync, and feedback export
  */
 export class AnimationWorkbench {
   private readonly root: HTMLElement;
@@ -78,12 +110,20 @@ export class AnimationWorkbench {
   private fighterId = 'danheng';
   private clipKey = 'light_1';
   private activeSheetTab = 's05';
+  private atlasClickMode: AtlasClickMode = 'replace';
+
+  // Live sync + save state
+  private liveSync = true;
+  private statusBanner = '';
+  private statusTone: 'ok' | 'warn' | 'err' = 'ok';
+  private statusTimer: number | null = null;
+  private savingSource = false;
 
   // Playback state
   private playing = true;
   private loopPlayback = true;
   private speed = 0.5;
-  private tickPos = 0; // floating-point 60Hz tick cursor
+  private tickPos = 0;
   private selectedFrameIdx = 0;
 
   // Visual inspection options
@@ -94,8 +134,9 @@ export class AnimationWorkbench {
   private showOnionSkin = true;
   private showHitboxes = true;
 
-  // Per-(fighterId:clipKey) working copies so user can tweak ticks, toggle skip, swap frames & annotate
+  // Working drafts & undo history
   private readonly drafts = new Map<string, EditableFrame[]>();
+  private readonly undoStack: Array<{ key: string; frames: EditableFrame[]; selectedIdx: number }> = [];
 
   // Cached DOM references inside the open modal
   private stageCanvas: HTMLCanvasElement | null = null;
@@ -104,7 +145,6 @@ export class AnimationWorkbench {
   private phaseBadgeEl: HTMLElement | null = null;
   private frameCards: HTMLElement[] = [];
   private lastHighlightedIdx = -1;
-  private copyStatusTimer: number | null = null;
 
   constructor(root: HTMLElement, sprites: SpriteRegistry, onClose: () => void) {
     this.root = root;
@@ -112,19 +152,65 @@ export class AnimationWorkbench {
     this.onClose = onClose;
   }
 
+  /**
+   * Load persisted localStorage workbench edits on app boot and apply them to SpriteRegistry
+   * so user tweaks survive page reloads and immediately play in live combat.
+   */
+  hydrateFromStorage(): ReopenHint | null {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<PersistedDraftsPayload>;
+        if (parsed && parsed.version === 1 && parsed.drafts && typeof parsed.drafts === 'object') {
+          this.liveSync = parsed.liveSync !== false;
+          for (const [k, list] of Object.entries(parsed.drafts)) {
+            if (Array.isArray(list) && list.length > 0) {
+              this.drafts.set(k, cloneFrames(list));
+            }
+          }
+          if (this.liveSync) {
+            this.applyAllDraftsToRegistry();
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt storage gracefully
+    }
+
+    try {
+      const reopenRaw = sessionStorage.getItem(REOPEN_KEY);
+      if (reopenRaw) {
+        sessionStorage.removeItem(REOPEN_KEY);
+        const hint = JSON.parse(reopenRaw) as ReopenHint;
+        if (hint && hint.fighterId && hint.clipKey) {
+          return hint;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  }
+
   isOpen(): boolean {
     return this.open;
   }
 
-  show(initialFighterId?: string): void {
+  show(initialFighterId?: string, initialClipKey?: string, banner?: string): void {
     if (initialFighterId) {
       this.fighterId = initialFighterId;
+    }
+    if (initialClipKey && this.sprites.getManifest(this.fighterId)?.clips[initialClipKey]) {
+      this.clipKey = initialClipKey;
     }
     this.open = true;
     this.tickPos = 0;
     this.selectedFrameIdx = 0;
     this.lastHighlightedIdx = -1;
     this.syncDefaultSheetTab();
+    if (banner) {
+      this.setBanner(banner, 'ok');
+    }
     this.renderUI();
   }
 
@@ -151,11 +237,20 @@ export class AnimationWorkbench {
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
       if (e.code === 'Escape') {
         (e.target as HTMLElement).blur();
-        return true;
       }
       return true;
     }
 
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+      e.preventDefault();
+      this.undo();
+      return true;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
+      e.preventDefault();
+      void this.saveToSource();
+      return true;
+    }
     if (e.code === 'Escape' || e.code === 'F2') {
       e.preventDefault();
       this.hide();
@@ -165,6 +260,11 @@ export class AnimationWorkbench {
       e.preventDefault();
       this.playing = !this.playing;
       this.updateTransportButtons();
+      return true;
+    }
+    if (e.code === 'Delete' || e.code === 'Backspace') {
+      e.preventDefault();
+      this.deleteFrameAt(this.selectedFrameIdx);
       return true;
     }
     if (e.code === 'ArrowLeft' || e.code === 'Comma') {
@@ -209,8 +309,7 @@ export class AnimationWorkbench {
       }
     }
 
-    // Resolve current & previous active frame
-    let curIdx = this.selectedFrameIdx;
+    let curIdx = Math.min(this.selectedFrameIdx, Math.max(0, frames.length - 1));
     let prevIdx = -1;
     let frameLocalTick = 0;
 
@@ -238,7 +337,25 @@ export class AnimationWorkbench {
     }
 
     this.drawStage(frames, curIdx, prevIdx, Math.floor(this.tickPos), totalTicks, frameLocalTick);
-    this.syncTimelineHighlight(curIdx, Math.floor(this.tickPos), totalTicks);
+    this.syncTimelineHighlight(curIdx);
+  }
+
+  private setBanner(text: string, tone: 'ok' | 'warn' | 'err' = 'ok', autoClearMs = 3600): void {
+    this.statusBanner = text;
+    this.statusTone = tone;
+    const el = this.root.querySelector<HTMLElement>('#wb-status-banner');
+    if (el) {
+      el.textContent = text;
+      el.className = `wb-status-banner show ${tone}`;
+    }
+    if (this.statusTimer) window.clearTimeout(this.statusTimer);
+    if (autoClearMs > 0) {
+      this.statusTimer = window.setTimeout(() => {
+        this.statusBanner = '';
+        const target = this.root.querySelector<HTMLElement>('#wb-status-banner');
+        if (target) target.className = 'wb-status-banner';
+      }, autoClearMs);
+    }
   }
 
   private getDraftKey(fighterId: string, clipKey: string): string {
@@ -250,13 +367,14 @@ export class AnimationWorkbench {
     const existing = this.drafts.get(k);
     if (existing) return existing;
 
-    const manifest = this.sprites.getManifest(fighterId);
-    const clip = manifest?.clips[clipKey];
-    if (!clip) return [];
+    const origClip =
+      this.sprites.getOriginalClip(fighterId, clipKey) ??
+      this.sprites.getManifest(fighterId)?.clips[clipKey];
+    if (!origClip) return [];
 
-    const cloned: EditableFrame[] = clip.frames.map((rect) => ({
+    const cloned: EditableFrame[] = origClip.frames.map((rect) => ({
       rect: { ...rect },
-      ticks: Math.max(1, rect.ticks ?? clip.ticksPerFrame),
+      ticks: Math.max(1, rect.ticks ?? origClip.ticksPerFrame),
       enabled: true,
       note: '',
     }));
@@ -264,12 +382,313 @@ export class AnimationWorkbench {
     return cloned;
   }
 
+  private pushUndoSnapshot(): void {
+    const key = this.getDraftKey(this.fighterId, this.clipKey);
+    const cur = this.getDraftFrames(this.fighterId, this.clipKey);
+    this.undoStack.push({
+      key,
+      frames: cloneFrames(cur),
+      selectedIdx: this.selectedFrameIdx,
+    });
+    if (this.undoStack.length > 35) {
+      this.undoStack.shift();
+    }
+  }
+
+  private undo(): void {
+    const snap = this.undoStack.pop();
+    if (!snap) {
+      this.setBanner('没有可撤销的操作', 'warn', 1800);
+      return;
+    }
+    const [fid, ck] = snap.key.split(':') as [string, string];
+    this.drafts.set(snap.key, snap.frames);
+    this.fighterId = fid;
+    this.clipKey = ck;
+    this.selectedFrameIdx = Math.min(snap.selectedIdx, Math.max(0, snap.frames.length - 1));
+    this.persistAndSyncClip(fid, ck);
+    this.renderUI();
+    this.setBanner('已撤销上一步操作', 'ok', 1800);
+  }
+
+  private persistDraftsToStorage(): void {
+    try {
+      const obj: Record<string, EditableFrame[]> = {};
+      for (const [k, frames] of this.drafts.entries()) {
+        const [fid, ck] = k.split(':') as [string, string];
+        if (this.hasUnsavedEdits(fid, ck)) {
+          obj[k] = frames;
+        }
+      }
+      const payload: PersistedDraftsPayload = {
+        version: 1,
+        liveSync: this.liveSync,
+        drafts: obj,
+      };
+      if (Object.keys(obj).length === 0) {
+        localStorage.removeItem(STORAGE_KEY);
+      } else {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      }
+    } catch {
+      // Ignore quota / privacy errors
+    }
+  }
+
+  private applyClipDraftToRegistry(fighterId: string, clipKey: string): void {
+    const frames = this.getDraftFrames(fighterId, clipKey);
+    const active = frames.filter((f) => f.enabled);
+    const effective = active.length > 0 ? active : frames;
+    if (effective.length === 0) return;
+
+    const rects: SpriteFrameRect[] = effective.map((f) => ({
+      ...f.rect,
+      ticks: Math.max(1, f.ticks),
+    }));
+    const avgTicks = Math.max(
+      1,
+      Math.round(effective.reduce((s, f) => s + f.ticks, 0) / effective.length),
+    );
+    this.sprites.updateClipFrames(fighterId, clipKey, rects, avgTicks);
+  }
+
+  private applyAllDraftsToRegistry(): void {
+    for (const key of this.drafts.keys()) {
+      const [fid, ck] = key.split(':') as [string, string];
+      this.applyClipDraftToRegistry(fid, ck);
+    }
+  }
+
+  private persistAndSyncClip(fighterId: string, clipKey: string): void {
+    this.persistDraftsToStorage();
+    if (this.liveSync) {
+      this.applyClipDraftToRegistry(fighterId, clipKey);
+    }
+    this.refreshDirtyIndicators();
+  }
+
+  private countModifiedClips(): number {
+    let count = 0;
+    for (const f of FIGHTER_LIST) {
+      for (const c of CLIP_CATALOG) {
+        if (this.hasUnsavedEdits(f.id, c.key)) count++;
+      }
+    }
+    return count;
+  }
+
+  private refreshDirtyIndicators(): void {
+    const dirtyCount = this.countModifiedClips();
+    const saveBtn = this.root.querySelector<HTMLButtonElement>('#wb-btn-save-source');
+    if (saveBtn && !this.savingSource) {
+      saveBtn.textContent =
+        dirtyCount > 0 ? `💾 保存到源码 (${dirtyCount})` : '💾 保存到源码';
+      saveBtn.classList.toggle('accent', dirtyCount > 0);
+    }
+    const curBtn = this.root.querySelector<HTMLButtonElement>(`.wb-clip-btn[data-clip="${this.clipKey}"] .wb-clip-meta`);
+    if (curBtn) {
+      const df = this.getDraftFrames(this.fighterId, this.clipKey);
+      const hasEdit = this.hasUnsavedEdits(this.fighterId, this.clipKey);
+      curBtn.textContent = `${hasEdit ? '● ' : ''}${df.length}f`;
+    }
+  }
+
   private resetCurrentClipDraft(): void {
-    this.drafts.delete(this.getDraftKey(this.fighterId, this.clipKey));
+    this.pushUndoSnapshot();
+    const key = this.getDraftKey(this.fighterId, this.clipKey);
+    this.drafts.delete(key);
+    this.sprites.resetClip(this.fighterId, this.clipKey);
+    this.persistDraftsToStorage();
     this.tickPos = 0;
     this.selectedFrameIdx = 0;
     this.lastHighlightedIdx = -1;
     this.renderUI();
+    this.setBanner('已还原当前动作到源码版本', 'ok', 2200);
+  }
+
+  private deleteFrameAt(idx: number): void {
+    const frames = this.getDraftFrames(this.fighterId, this.clipKey);
+    if (frames.length <= 1) {
+      this.setBanner('每个动作至少需要保留 1 个关键帧', 'warn', 2200);
+      return;
+    }
+    if (idx < 0 || idx >= frames.length) return;
+    this.pushUndoSnapshot();
+    frames.splice(idx, 1);
+    this.selectedFrameIdx = Math.min(idx, frames.length - 1);
+    this.persistAndSyncClip(this.fighterId, this.clipKey);
+    this.renderFilmstrip(frames);
+    this.jumpToFrame(this.selectedFrameIdx, true);
+    this.setBanner(`已删除第 #${idx + 1} 帧（可按 Ctrl+Z 撤销）`, 'ok', 2000);
+  }
+
+  private duplicateFrameAt(idx: number, atEnd = false): void {
+    const frames = this.getDraftFrames(this.fighterId, this.clipKey);
+    const src = frames[idx] ?? frames[frames.length - 1];
+    if (!src) return;
+    this.pushUndoSnapshot();
+    const copy: EditableFrame = {
+      rect: { ...src.rect },
+      ticks: src.ticks,
+      enabled: true,
+      note: '',
+    };
+    const insertIdx = atEnd ? frames.length : idx + 1;
+    frames.splice(insertIdx, 0, copy);
+    this.selectedFrameIdx = insertIdx;
+    this.persistAndSyncClip(this.fighterId, this.clipKey);
+    this.renderFilmstrip(frames);
+    this.jumpToFrame(insertIdx, true);
+  }
+
+  private moveFrame(idx: number, dir: -1 | 1): void {
+    const frames = this.getDraftFrames(this.fighterId, this.clipKey);
+    const target = idx + dir;
+    if (target < 0 || target >= frames.length) return;
+    this.pushUndoSnapshot();
+    const [item] = frames.splice(idx, 1);
+    if (!item) return;
+    frames.splice(target, 0, item);
+    this.selectedFrameIdx = target;
+    this.persistAndSyncClip(this.fighterId, this.clipKey);
+    this.renderFilmstrip(frames);
+    this.jumpToFrame(target, true);
+  }
+
+  private applyAtlasCellPick(rect: SpriteFrameRect, forceAppend: boolean): void {
+    const frames = this.getDraftFrames(this.fighterId, this.clipKey);
+    this.pushUndoSnapshot();
+
+    const mode: AtlasClickMode = forceAppend ? 'append' : this.atlasClickMode;
+    const defaultTicks = frames[this.selectedFrameIdx]?.ticks ?? 3;
+
+    if (mode === 'append' || frames.length === 0) {
+      frames.push({ rect: { ...rect }, ticks: defaultTicks, enabled: true, note: '' });
+      this.selectedFrameIdx = frames.length - 1;
+    } else if (mode === 'insert_after') {
+      const insertAt = Math.min(frames.length, this.selectedFrameIdx + 1);
+      frames.splice(insertAt, 0, { rect: { ...rect }, ticks: defaultTicks, enabled: true, note: '' });
+      this.selectedFrameIdx = insertAt;
+    } else {
+      frames[this.selectedFrameIdx]!.rect = { ...rect };
+    }
+
+    this.persistAndSyncClip(this.fighterId, this.clipKey);
+    this.renderFilmstrip(frames);
+    this.jumpToFrame(this.selectedFrameIdx, true);
+  }
+
+  private async saveToSource(): Promise<void> {
+    if (this.savingSource) return;
+    this.savingSource = true;
+    const saveBtn = this.root.querySelector<HTMLButtonElement>('#wb-btn-save-source');
+    if (saveBtn) saveBtn.textContent = '⏳ 写入源码中...';
+
+    // Always ensure live registry has all current edits first
+    this.applyAllDraftsToRegistry();
+
+    const manifestsPayload = FIGHTER_LIST.map((fighter) => {
+      const manifest = this.sprites.getManifest(fighter.id);
+      if (!manifest) throw new Error(`Missing manifest for ${fighter.id}`);
+
+      const clipsOut: Record<
+        string,
+        {
+          ticksPerFrame: number;
+          loop: boolean;
+          frames: Array<{
+            col: number;
+            row: number;
+            sheetKey?: string;
+            ticks: number;
+            anchorX?: number;
+            anchorY?: number;
+          }>;
+        }
+      > = {};
+
+      for (const [ck, liveClip] of Object.entries(manifest.clips)) {
+        const draftKey = this.getDraftKey(fighter.id, ck);
+        const draft = this.drafts.get(draftKey);
+        const rawFrames: EditableFrame[] = draft
+          ? draft
+          : liveClip.frames.map((r) => ({
+              rect: r,
+              ticks: Math.max(1, r.ticks ?? liveClip.ticksPerFrame),
+              enabled: true,
+              note: '',
+            }));
+        const active = rawFrames.filter((f) => f.enabled);
+        const finalFrames = active.length > 0 ? active : rawFrames;
+
+        clipsOut[ck] = {
+          ticksPerFrame: Math.max(1, liveClip.ticksPerFrame),
+          loop: liveClip.loop,
+          frames: finalFrames.map((f) => ({
+            col: Math.round(f.rect.x / CELL),
+            row: Math.round(f.rect.y / CELL),
+            ...(f.rect.sheetKey && f.rect.sheetKey !== 'default' ? { sheetKey: f.rect.sheetKey } : {}),
+            ticks: Math.max(1, Math.round(f.ticks)),
+            anchorX: f.rect.anchorX ?? 100,
+            anchorY: f.rect.anchorY ?? 192,
+          })),
+        };
+      }
+
+      return {
+        fighterId: fighter.id,
+        sheets: manifest.sheets ?? { default: manifest.sheetUrl ?? '' },
+        portraitUrl: manifest.portraitUrl,
+        scale: manifest.scale ?? 1,
+        hasNativeKnockdown: manifest.hasNativeKnockdown !== false,
+        clips: clipsOut,
+      };
+    });
+
+    try {
+      // Prepare seamless reopen if Vite reloads on src/render/spriteManifests.ts write
+      const reopenHint: ReopenHint = {
+        fighterId: this.fighterId,
+        clipKey: this.clipKey,
+        banner: '✓ 已成功写入项目源码 src/render/spriteManifests.ts！',
+      };
+      try {
+        sessionStorage.setItem(REOPEN_KEY, JSON.stringify(reopenHint));
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+
+      const res = await fetch('/__studio/save-manifests', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ manifests: manifestsPayload }),
+      });
+      const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+
+      if (!res.ok || !json?.ok) {
+        try {
+          sessionStorage.removeItem(REOPEN_KEY);
+        } catch {
+          // Ignore
+        }
+        throw new Error(json?.error ?? `HTTP ${res.status}`);
+      }
+
+      // Disk is now source of truth -> clear cached localStorage overrides
+      localStorage.removeItem(STORAGE_KEY);
+      this.drafts.clear();
+      this.setBanner('✓ 已成功写入项目源码 src/render/spriteManifests.ts！', 'ok', 4200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.setBanner(
+        `写入源码失败（仅本地 npm run dev 支持写文件：${msg}）；修改已保留在浏览器缓存与当前对局中`,
+        'warn',
+        5500,
+      );
+    } finally {
+      this.savingSource = false;
+      this.refreshDirtyIndicators();
+    }
   }
 
   private syncDefaultSheetTab(): void {
@@ -314,6 +733,7 @@ export class AnimationWorkbench {
     this.tickPos = acc + 0.01;
     this.lastHighlightedIdx = -1;
     this.updateTransportButtons();
+    this.frameCards.forEach((c, i) => c.classList.toggle('selected', i === frameIdx));
     this.renderSelectedInspector();
   }
 
@@ -354,7 +774,6 @@ export class AnimationWorkbench {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Background fill
     if (this.bgMode === 'light') {
       ctx.fillStyle = '#e2e8f0';
       ctx.fillRect(0, 0, w, h);
@@ -376,7 +795,6 @@ export class AnimationWorkbench {
     } else {
       ctx.fillStyle = '#0c1222';
       ctx.fillRect(0, 0, w, h);
-      // Subtle pixel grid
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
       ctx.lineWidth = 1;
       const step = 10 * this.zoom;
@@ -398,9 +816,7 @@ export class AnimationWorkbench {
     const originY = Math.round(h - 42);
     const targetH = this.fighterId === 'danheng' ? 86 : 84;
 
-    // 2. Reference guides (floor, torso spine X axis, canonical 84/86px head ruler)
     if (this.showGuides) {
-      // Floor line (y = 0)
       ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -408,7 +824,6 @@ export class AnimationWorkbench {
       ctx.lineTo(w, originY + 0.5);
       ctx.stroke();
 
-      // Target upright head height line (84px for Firefly, 86px for Dan Heng)
       const headLineY = originY - targetH * this.zoom;
       ctx.save();
       ctx.setLineDash([6, 4]);
@@ -420,7 +835,6 @@ export class AnimationWorkbench {
       ctx.stroke();
       ctx.restore();
 
-      // Center vertical spine axis (x = 100)
       ctx.strokeStyle = 'rgba(78, 242, 200, 0.6)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
@@ -428,13 +842,11 @@ export class AnimationWorkbench {
       ctx.lineTo(originX + 0.5, h);
       ctx.stroke();
 
-      // Ground shadow preview
       ctx.fillStyle = 'rgba(4, 8, 18, 0.48)';
       ctx.beginPath();
       ctx.ellipse(originX, originY + 2, 22 * this.zoom, 4 * this.zoom, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Ruler text labels (crisp HD text)
       ctx.font = '600 11px ui-monospace, SFMono-Regular, monospace';
       ctx.fillStyle = this.bgMode === 'light' ? '#334155' : 'rgba(250, 204, 21, 0.9)';
       ctx.fillText(`基准身高线 ${targetH}px`, 10, Math.max(16, headLineY - 6));
@@ -470,15 +882,12 @@ export class AnimationWorkbench {
       ctx.restore();
     };
 
-    // 3. Onion skin (previous active frame ghost)
     if (this.showOnionSkin && prevIdx >= 0 && prevIdx !== curIdx) {
       drawSpriteFrame(frames[prevIdx], 0.28);
     }
 
-    // 4. Current sprite frame
     drawSpriteFrame(frames[curIdx], 1);
 
-    // 5. Optional hitbox / hurtbox sync overlay for attack clips
     const move = this.getMoveDef();
     if (this.showHitboxes) {
       const def = getFighterDef(this.fighterId);
@@ -504,7 +913,7 @@ export class AnimationWorkbench {
       drawWorldBox(hb, 'rgba(56, 189, 248, 0.7)', 'rgba(56, 189, 248, 0.1)');
 
       if (move) {
-        const simFrame = curTick + 1; // engine move frames are 1-indexed
+        const simFrame = curTick + 1;
         for (const hbox of move.hitboxes) {
           if (simFrame >= hbox.startFrame && simFrame <= hbox.endFrame) {
             drawWorldBox(hbox.box, 'rgba(244, 63, 94, 0.95)', 'rgba(244, 63, 94, 0.22)');
@@ -513,7 +922,6 @@ export class AnimationWorkbench {
       }
     }
 
-    // 6. Update phase & telemetry readout
     if (this.readoutEl) {
       const curFrame = frames[curIdx];
       const tag = curFrame ? this.formatCellTag(curFrame.rect) : '-';
@@ -545,7 +953,7 @@ export class AnimationWorkbench {
     }
   }
 
-  private syncTimelineHighlight(curIdx: number, _curTick: number, _totalTicks: number): void {
+  private syncTimelineHighlight(curIdx: number): void {
     if (curIdx === this.lastHighlightedIdx) return;
     if (this.lastHighlightedIdx >= 0 && this.frameCards[this.lastHighlightedIdx]) {
       this.frameCards[this.lastHighlightedIdx]!.classList.remove('playing-now');
@@ -564,23 +972,42 @@ export class AnimationWorkbench {
     }
   }
 
+  private hasUnsavedEdits(fighterId: string, clipKey: string): boolean {
+    const draft = this.drafts.get(this.getDraftKey(fighterId, clipKey));
+    const orig = this.sprites.getOriginalClip(fighterId, clipKey);
+    if (!draft || !orig) return false;
+    if (draft.length !== orig.frames.length) return true;
+    for (let i = 0; i < draft.length; i++) {
+      const f = draft[i]!;
+      const o = orig.frames[i]!;
+      if (!f.enabled || f.note.trim()) return true;
+      if (f.ticks !== Math.max(1, o.ticks ?? orig.ticksPerFrame)) return true;
+      if (this.formatCellTag(f.rect) !== this.formatCellTag(o)) return true;
+    }
+    return false;
+  }
+
   private buildFeedbackReport(): string {
     const lines: string[] = [];
     lines.push('【动作关键帧调试反馈】');
     let changeCount = 0;
 
     for (const fighter of FIGHTER_LIST) {
-      const manifest = this.sprites.getManifest(fighter.id);
-      if (!manifest) continue;
-
       const fighterNotes: string[] = [];
       for (const meta of CLIP_CATALOG) {
         const draftKey = this.getDraftKey(fighter.id, meta.key);
         const draft = this.drafts.get(draftKey);
-        const origClip = manifest.clips[meta.key];
+        const origClip = this.sprites.getOriginalClip(fighter.id, meta.key);
         if (!draft || !origClip) continue;
 
-        const clipIssues: string[] = [];
+        if (!this.hasUnsavedEdits(fighter.id, meta.key)) continue;
+
+        const seqText = draft
+          .filter((f) => f.enabled)
+          .map((f) => `${this.formatCellTag(f.rect)}:${f.ticks}f`)
+          .join(' -> ');
+
+        const clipIssues: string[] = [`  序列 (${draft.filter((f) => f.enabled).length}f): ${seqText}`];
         draft.forEach((frame, idx) => {
           const orig = origClip.frames[idx];
           const tag = this.formatCellTag(frame.rect);
@@ -588,23 +1015,20 @@ export class AnimationWorkbench {
           const origTag = orig ? this.formatCellTag(orig) : null;
           const parts: string[] = [];
           if (!frame.enabled) parts.push('跳过/建议删除');
-          if (origTag && origTag !== tag) parts.push(`替换为 ${tag} (原 ${origTag})`);
-          if (frame.ticks !== origTicks) parts.push(`时长 ${origTicks}f -> ${frame.ticks}f`);
+          if (!origTag) parts.push('新增帧');
+          else if (origTag !== tag) parts.push(`替换为 ${tag} (原 ${origTag})`);
+          if (origTag && frame.ticks !== origTicks) parts.push(`时长 ${origTicks}f -> ${frame.ticks}f`);
           if (frame.note.trim()) parts.push(`备注: ${frame.note.trim()}`);
           if (parts.length > 0) {
             clipIssues.push(`  - 第 #${idx + 1} 帧 [${tag}]: ${parts.join('；')}`);
           }
         });
-        if (draft.length > origClip.frames.length) {
-          for (let i = origClip.frames.length; i < draft.length; i++) {
-            const f = draft[i]!;
-            clipIssues.push(`  - 新增第 #${i + 1} 帧 [${this.formatCellTag(f.rect)}] (${f.ticks}f)${f.note ? ` 备注: ${f.note}` : ''}`);
-          }
+        if (draft.length < origClip.frames.length) {
+          clipIssues.push(`  - 帧数从 ${origClip.frames.length} 精简至 ${draft.length}`);
         }
-        if (clipIssues.length > 0) {
-          fighterNotes.push(`▸ ${meta.label} (${meta.key}):\n${clipIssues.join('\n')}`);
-          changeCount += clipIssues.length;
-        }
+
+        fighterNotes.push(`▸ ${meta.label} (${meta.key}):\n${clipIssues.join('\n')}`);
+        changeCount++;
       }
 
       if (fighterNotes.length > 0) {
@@ -620,7 +1044,6 @@ export class AnimationWorkbench {
       lines.push(
         `\n当前定位：${fName} · ${this.clipKey} · 第 #${this.selectedFrameIdx + 1} 帧 [${cur ? this.formatCellTag(cur.rect) : '-'}] (停留 ${cur?.ticks ?? 0}f)`,
       );
-      lines.push('（可在下方帧卡片点“跳过/调时长”或填写备注后再复制汇总反馈）');
     }
 
     return lines.join('\n');
@@ -631,6 +1054,7 @@ export class AnimationWorkbench {
     const clips = this.getAvailableClips();
     const frames = this.getDraftFrames(this.fighterId, this.clipKey);
     const sheetKeys = manifest?.sheets ? Object.keys(manifest.sheets) : ['default'];
+    const dirtyCount = this.countModifiedClips();
 
     const renderClipButtons = (cat: ClipMeta['category'], heading: string) => {
       const items = clips.filter((c) => c.category === cat);
@@ -672,6 +1096,12 @@ export class AnimationWorkbench {
       { id: 'light', label: '浅底' },
     ];
 
+    const atlasModes: { id: AtlasClickMode; label: string }[] = [
+      { id: 'replace', label: '替换当前帧' },
+      { id: 'insert_after', label: '插到后面' },
+      { id: 'append', label: '追加末尾' },
+    ];
+
     this.root.innerHTML = `
       <div class="wb-backdrop">
         <div class="wb-shell">
@@ -679,14 +1109,23 @@ export class AnimationWorkbench {
             <div class="wb-title-group">
               <span class="wb-badge">KEYFRAME STUDIO</span>
               <h2>动作关键帧调试工作台</h2>
-              <span class="wb-hint">快捷键：<kbd>Space</kbd> 播放/暂停 · <kbd>←</kbd><kbd>→</kbd> 逐帧步进 · <kbd>↑</kbd><kbd>↓</kbd> 切换动作 · <kbd>ESC</kbd> 返回</span>
+              <span class="wb-hint"><kbd>Space</kbd> 播放 · <kbd>←</kbd><kbd>→</kbd> 步进 · <kbd>Del</kbd> 删帧 · <kbd>Ctrl+Z</kbd> 撤销 · <kbd>Ctrl+S</kbd> 写源码</span>
             </div>
             <div class="wb-top-actions">
-              <button class="tool-btn" id="wb-btn-reset-clip" title="还原当前动作的原始关键帧与时长">↺ 还原当前动作</button>
-              <button class="tool-btn gold-outline" id="wb-btn-copy-feedback">📋 复制调试反馈</button>
-              <button class="tool-btn accent" id="wb-btn-close">✕ 返回对战 (ESC)</button>
+              <button class="tool-btn ${this.liveSync ? 'active' : ''}" id="wb-btn-live-sync" title="开启后每次修改立即生效于对战并自动缓存在浏览器">
+                ⚡ 实时应用对战: ${this.liveSync ? '开' : '关'}
+              </button>
+              <button class="tool-btn" id="wb-btn-undo" title="撤销上一步关键帧编辑 (Ctrl+Z)">⟲ 撤销</button>
+              <button class="tool-btn" id="wb-btn-reset-clip" title="还原当前动作到磁盘源码版本">↺ 还原当前</button>
+              <button class="tool-btn gold-outline" id="wb-btn-copy-feedback">📋 复制反馈</button>
+              <button class="tool-btn ${dirtyCount > 0 ? 'accent' : 'gold-outline'}" id="wb-btn-save-source" title="直接写入项目源码 src/render/spriteManifests.ts (Ctrl+S)">
+                ${dirtyCount > 0 ? `💾 保存到源码 (${dirtyCount})` : '💾 保存到源码'}
+              </button>
+              <button class="tool-btn" id="wb-btn-close">✕ 返回对战 (ESC)</button>
             </div>
           </div>
+
+          <div id="wb-status-banner" class="wb-status-banner ${this.statusBanner ? `show ${this.statusTone}` : ''}">${this.statusBanner}</div>
 
           <div class="wb-body">
             <!-- LEFT: Fighter + Action Catalog -->
@@ -733,7 +1172,7 @@ export class AnimationWorkbench {
                   </div>
                 </div>
 
-                <canvas id="wb-stage-canvas" width="540" height="340"></canvas>
+                <canvas id="wb-stage-canvas" width="540" height="330"></canvas>
                 <div id="wb-readout" class="wb-readout">准备就绪</div>
               </div>
 
@@ -760,8 +1199,11 @@ export class AnimationWorkbench {
               <!-- Bottom Interactive Keyframe Filmstrip -->
               <div class="wb-filmstrip-section">
                 <div class="wb-filmstrip-header">
-                  <span>✦ 当前动作关键帧序列（点击单帧定格查看；可实时调帧时长或勾选跳过对比效果）</span>
-                  <span id="wb-selected-inspector" class="wb-inspector-inline"></span>
+                  <span>✦ 关键帧时间轴（自由增删、左右调序、复制、跳过与调停留帧数）</span>
+                  <div class="wb-filmstrip-tools">
+                    <span id="wb-selected-inspector" class="wb-inspector-inline"></span>
+                    <button class="wb-mini-btn active" id="wb-btn-append-frame" title="复制当前帧追加到末尾">＋ 追加新帧</button>
+                  </div>
                 </div>
                 <div id="wb-filmstrip" class="wb-filmstrip"></div>
               </div>
@@ -775,7 +1217,16 @@ export class AnimationWorkbench {
               </div>
 
               <div class="wb-panel-block wb-atlas-block">
-                <div class="wb-panel-title">✦ 全 128 帧图集库（点击格位可临时替换当前帧试看）</div>
+                <div class="wb-panel-title">✦ 全 128 帧图集库</div>
+                <div class="wb-atlas-mode-row">
+                  <span class="wb-group-lbl">点击行为</span>
+                  ${atlasModes
+                    .map(
+                      (m) =>
+                        `<button class="wb-mini-btn ${this.atlasClickMode === m.id ? 'active' : ''}" data-atlas-mode="${m.id}">${m.label}</button>`,
+                    )
+                    .join('')}
+                </div>
                 <div class="wb-sheet-tabs">
                   ${sheetKeys
                     .map(
@@ -803,39 +1254,37 @@ export class AnimationWorkbench {
     this.renderAtlasGrid();
   }
 
-  private hasUnsavedEdits(fighterId: string, clipKey: string): boolean {
-    const draft = this.drafts.get(this.getDraftKey(fighterId, clipKey));
-    const orig = this.sprites.getManifest(fighterId)?.clips[clipKey];
-    if (!draft || !orig) return false;
-    if (draft.length !== orig.frames.length) return true;
-    for (let i = 0; i < draft.length; i++) {
-      const f = draft[i]!;
-      const o = orig.frames[i]!;
-      if (!f.enabled || f.note.trim()) return true;
-      if (f.ticks !== Math.max(1, o.ticks ?? orig.ticksPerFrame)) return true;
-      if (this.formatCellTag(f.rect) !== this.formatCellTag(o)) return true;
-    }
-    return false;
-  }
-
   private bindEvents(): void {
     this.root.querySelector('#wb-btn-close')?.addEventListener('click', () => this.hide());
+    this.root.querySelector('#wb-btn-undo')?.addEventListener('click', () => this.undo());
     this.root.querySelector('#wb-btn-reset-clip')?.addEventListener('click', () => this.resetCurrentClipDraft());
+    this.root.querySelector('#wb-btn-save-source')?.addEventListener('click', () => void this.saveToSource());
 
-    this.root.querySelector('#wb-btn-copy-feedback')?.addEventListener('click', async (ev) => {
-      const btn = ev.currentTarget as HTMLButtonElement;
+    this.root.querySelector('#wb-btn-live-sync')?.addEventListener('click', () => {
+      this.liveSync = !this.liveSync;
+      if (this.liveSync) {
+        this.applyAllDraftsToRegistry();
+        this.setBanner('已开启实时应用：关闭工作台后对战将直接使用你调整后的关键帧', 'ok', 2800);
+      } else {
+        for (const f of FIGHTER_LIST) this.sprites.resetAllClips(f.id);
+        this.setBanner('已关闭实时应用：对战恢复使用磁盘源码版本（工作台内草稿仍保留）', 'warn', 2800);
+      }
+      this.persistDraftsToStorage();
+      this.renderUI();
+    });
+
+    this.root.querySelector('#wb-btn-copy-feedback')?.addEventListener('click', async () => {
       const report = this.buildFeedbackReport();
       try {
         await navigator.clipboard.writeText(report);
-        btn.textContent = '✓ 已复制反馈到剪贴板！';
+        this.setBanner('✓ 调试反馈已复制到剪贴板，可直接粘贴发给我', 'ok', 2800);
       } catch {
         window.prompt('复制以下调试反馈发给我即可：', report);
-        btn.textContent = '✓ 已生成反馈';
       }
-      if (this.copyStatusTimer) window.clearTimeout(this.copyStatusTimer);
-      this.copyStatusTimer = window.setTimeout(() => {
-        btn.textContent = '📋 复制调试反馈';
-      }, 2200);
+    });
+
+    this.root.querySelector('#wb-btn-append-frame')?.addEventListener('click', () => {
+      this.duplicateFrameAt(this.selectedFrameIdx, true);
     });
 
     this.root.querySelectorAll<HTMLButtonElement>('.wb-fighter-tab').forEach((btn) => {
@@ -921,6 +1370,15 @@ export class AnimationWorkbench {
       this.renderUI();
     });
 
+    this.root.querySelectorAll<HTMLButtonElement>('[data-atlas-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.atlasClickMode = (btn.dataset.atlasMode as AtlasClickMode) ?? 'replace';
+        this.root.querySelectorAll<HTMLButtonElement>('[data-atlas-mode]').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+      });
+    });
+
     this.root.querySelectorAll<HTMLButtonElement>('[data-sheet]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.activeSheetTab = btn.dataset.sheet ?? 'default';
@@ -938,11 +1396,9 @@ export class AnimationWorkbench {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const img = this.sprites.getSheetImage(this.fighterId, rect.sheetKey ?? 'default');
     if (!img) {
-      // Retry briefly if sheet image is still finishing load
       window.setTimeout(() => this.drawThumbnail(canvas, rect), 180);
       return;
     }
-    // Crop tightly around the character region (120x120 centered on anchorX=100, foot=192)
     const sx = rect.x + 40;
     const sy = rect.y + 78;
     ctx.imageSmoothingEnabled = false;
@@ -954,19 +1410,29 @@ export class AnimationWorkbench {
     if (!strip) return;
     strip.innerHTML = '';
     this.frameCards = [];
+    this.lastHighlightedIdx = -1;
 
     frames.forEach((frame, idx) => {
       const card = document.createElement('div');
       card.className = `wb-frame-card ${!frame.enabled ? 'disabled' : ''} ${idx === this.selectedFrameIdx ? 'selected' : ''} ${frame.note.trim() ? 'has-note' : ''}`;
 
       const tag = this.formatCellTag(frame.rect);
+      const canDelete = frames.length > 1;
       card.innerHTML = `
         <div class="wb-frame-top">
           <span class="wb-frame-num">#${idx + 1}</span>
-          <button class="wb-frame-skip" title="临时跳过此帧以对比流畅度">${frame.enabled ? '👁' : '✕'}</button>
+          <div class="wb-frame-top-btns">
+            <button class="wb-frame-skip" title="${frame.enabled ? '临时跳过此帧' : '恢复启用此帧'}">${frame.enabled ? '👁' : '🚫'}</button>
+            <button class="wb-frame-del" ${canDelete ? '' : 'disabled'} title="删除此关键帧 (Delete)">🗑</button>
+          </div>
         </div>
-        <canvas class="wb-thumb" width="76" height="76"></canvas>
+        <canvas class="wb-thumb" width="72" height="72"></canvas>
         <div class="wb-frame-tag">${tag}</div>
+        <div class="wb-frame-order">
+          <button class="wb-ord-left" ${idx === 0 ? 'disabled' : ''} title="左移一位">◀</button>
+          <button class="wb-ord-dup" title="复制并插入到后面">＋</button>
+          <button class="wb-ord-right" ${idx === frames.length - 1 ? 'disabled' : ''} title="右移一位">▶</button>
+        </div>
         <div class="wb-frame-ticks">
           <button class="wb-tick-dec" title="减少停留帧数">-</button>
           <span>${frame.ticks}f</span>
@@ -981,23 +1447,44 @@ export class AnimationWorkbench {
         const t = ev.target as HTMLElement;
         if (t.closest('button')) return;
         this.jumpToFrame(idx, true);
-        this.frameCards.forEach((c, i) => c.classList.toggle('selected', i === idx));
       });
 
       card.querySelector('.wb-frame-skip')?.addEventListener('click', () => {
+        this.pushUndoSnapshot();
         frame.enabled = !frame.enabled;
+        this.persistAndSyncClip(this.fighterId, this.clipKey);
         this.renderFilmstrip(frames);
         this.renderSelectedInspector();
       });
 
+      card.querySelector('.wb-frame-del')?.addEventListener('click', () => {
+        this.deleteFrameAt(idx);
+      });
+
+      card.querySelector('.wb-ord-left')?.addEventListener('click', () => {
+        this.moveFrame(idx, -1);
+      });
+
+      card.querySelector('.wb-ord-right')?.addEventListener('click', () => {
+        this.moveFrame(idx, 1);
+      });
+
+      card.querySelector('.wb-ord-dup')?.addEventListener('click', () => {
+        this.duplicateFrameAt(idx, false);
+      });
+
       card.querySelector('.wb-tick-dec')?.addEventListener('click', () => {
+        this.pushUndoSnapshot();
         frame.ticks = Math.max(1, frame.ticks - 1);
+        this.persistAndSyncClip(this.fighterId, this.clipKey);
         this.renderFilmstrip(frames);
         this.renderSelectedInspector();
       });
 
       card.querySelector('.wb-tick-inc')?.addEventListener('click', () => {
+        this.pushUndoSnapshot();
         frame.ticks = Math.min(60, frame.ticks + 1);
+        this.persistAndSyncClip(this.fighterId, this.clipKey);
         this.renderFilmstrip(frames);
         this.renderSelectedInspector();
       });
@@ -1021,7 +1508,7 @@ export class AnimationWorkbench {
 
     const tag = this.formatCellTag(frame.rect);
     if (inline) {
-      inline.textContent = `选中：#${this.selectedFrameIdx + 1} [${tag}] · ${frame.ticks}f`;
+      inline.textContent = `选中：#${this.selectedFrameIdx + 1}/${frames.length} [${tag}] · ${frame.ticks}f`;
     }
 
     if (!noteBox) return;
@@ -1034,13 +1521,15 @@ export class AnimationWorkbench {
       <div class="wb-quick-tags">
         ${QUICK_NOTE_TAGS.map((t) => `<button class="wb-tag-pill" data-tag="${t}">+ ${t}</button>`).join('')}
       </div>
-      <textarea id="wb-note-input" rows="2" placeholder="输入对这一帧的微调意见（如：剑光偏左 / 头偏大 / 建议换成 s05 (1,0)）...">${frame.note}</textarea>
+      <textarea id="wb-note-input" rows="2" placeholder="输入对这一帧的微调意见（如：剑光偏左 / 头偏大 / 建议重绘）...">${frame.note}</textarea>
     `;
 
     const textarea = noteBox.querySelector<HTMLTextAreaElement>('#wb-note-input');
     textarea?.addEventListener('input', () => {
       frame.note = textarea.value;
+      this.persistDraftsToStorage();
       this.frameCards[this.selectedFrameIdx]?.classList.toggle('has-note', Boolean(frame.note.trim()));
+      this.refreshDirtyIndicators();
     });
 
     noteBox.querySelectorAll<HTMLButtonElement>('.wb-tag-pill').forEach((btn) => {
@@ -1049,7 +1538,9 @@ export class AnimationWorkbench {
         if (!t) return;
         frame.note = frame.note.trim() ? `${frame.note.trim()}，${t}` : t;
         if (textarea) textarea.value = frame.note;
+        this.persistDraftsToStorage();
         this.frameCards[this.selectedFrameIdx]?.classList.toggle('has-note', true);
+        this.refreshDirtyIndicators();
       });
     });
   }
@@ -1062,15 +1553,15 @@ export class AnimationWorkbench {
     const sk = this.activeSheetTab;
     const cols = sk === 'default' ? 8 : 4;
     const rows = 4;
-    grid.style.gridTemplateColumns = `repeat(${cols === 8 ? 4 : 4}, 1fr)`;
+    grid.style.gridTemplateColumns = 'repeat(4, 1fr)';
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const rect: SpriteFrameRect = {
-          x: c * 200,
-          y: r * 200,
-          w: 200,
-          h: 200,
+          x: c * CELL,
+          y: r * CELL,
+          w: CELL,
+          h: CELL,
           ...(sk === 'default' ? {} : { sheetKey: sk }),
           anchorX: 100,
           anchorY: 192,
@@ -1078,7 +1569,7 @@ export class AnimationWorkbench {
         const btn = document.createElement('button');
         btn.className = 'wb-atlas-cell';
         const shortTag = `${sk === 'default' ? 'base' : sk} (${c},${r})`;
-        btn.title = `点击将当前选中帧 #${this.selectedFrameIdx + 1} 临时替换为 ${shortTag}（按住 Shift 点击可追加到末尾）`;
+        btn.title = `${shortTag} — 按上方“点击行为”替换/插入/追加（Shift+点击强制追加到末尾）`;
         btn.innerHTML = `
           <canvas width="64" height="64"></canvas>
           <span>(${c},${r})</span>
@@ -1087,16 +1578,7 @@ export class AnimationWorkbench {
         this.drawThumbnail(cvs, rect);
 
         btn.addEventListener('click', (ev) => {
-          const frames = this.getDraftFrames(this.fighterId, this.clipKey);
-          if (ev.shiftKey) {
-            frames.push({ rect: { ...rect }, ticks: 3, enabled: true, note: '' });
-            this.selectedFrameIdx = frames.length - 1;
-          } else if (frames[this.selectedFrameIdx]) {
-            frames[this.selectedFrameIdx]!.rect = { ...rect };
-          }
-          this.renderFilmstrip(frames);
-          this.renderSelectedInspector();
-          this.jumpToFrame(this.selectedFrameIdx, true);
+          this.applyAtlasCellPick(rect, ev.shiftKey);
         });
 
         grid.appendChild(btn);

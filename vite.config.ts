@@ -1,8 +1,10 @@
 import { defineConfig } from 'vite';
 import { fileURLToPath, URL } from 'node:url';
+import { studioSavePlugin } from './scripts/studioSavePlugin';
 
 export default defineConfig({
   base: './',
+  plugins: [studioSavePlugin(fileURLToPath(new URL('.', import.meta.url)))],
   resolve: {
     alias: {
       '@engine': fileURLToPath(new URL('./src/engine', import.meta.url)),

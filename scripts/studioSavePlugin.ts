@@ -1,0 +1,250 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Plugin } from 'vite';
+
+export interface SerializedFrame {
+  col: number;
+  row: number;
+  sheetKey?: string;
+  ticks?: number;
+  anchorX?: number;
+  anchorY?: number;
+}
+
+export interface SerializedClip {
+  ticksPerFrame: number;
+  loop: boolean;
+  frames: SerializedFrame[];
+}
+
+export interface SerializedManifest {
+  fighterId: string;
+  sheets: Record<string, string>;
+  portraitUrl?: string;
+  scale?: number;
+  hasNativeKnockdown?: boolean;
+  clips: Record<string, SerializedClip>;
+}
+
+const ALLOWED_FIGHTERS = new Set(['firefly', 'danheng']);
+const ALLOWED_SHEETS = new Set(['default', 's03', 's04', 's05', 's06', 's07', 's08']);
+
+function isIntInRange(val: unknown, min: number, max: number): val is number {
+  return typeof val === 'number' && Number.isInteger(val) && val >= min && val <= max;
+}
+
+function validateAndSerializeManifests(manifests: SerializedManifest[]): string {
+  if (!Array.isArray(manifests) || manifests.length === 0) {
+    throw new Error('manifests array is empty');
+  }
+
+  const byId = new Map<string, SerializedManifest>();
+  for (const m of manifests) {
+    if (!m || !ALLOWED_FIGHTERS.has(m.fighterId)) {
+      throw new Error(`Unsupported fighterId: ${String(m?.fighterId)}`);
+    }
+    if (!m.clips || typeof m.clips !== 'object') {
+      throw new Error(`Missing clips for ${m.fighterId}`);
+    }
+    for (const [clipKey, clip] of Object.entries(m.clips)) {
+      if (!/^[a-z0-9_]+$/.test(clipKey)) {
+        throw new Error(`Invalid clipKey: ${clipKey}`);
+      }
+      if (!clip || !Array.isArray(clip.frames) || clip.frames.length === 0) {
+        throw new Error(`Clip ${m.fighterId}.${clipKey} must have at least 1 frame`);
+      }
+      if (!isIntInRange(clip.ticksPerFrame, 1, 120)) {
+        throw new Error(`Invalid ticksPerFrame on ${m.fighterId}.${clipKey}`);
+      }
+      for (const f of clip.frames) {
+        const sk = f.sheetKey ?? 'default';
+        if (!ALLOWED_SHEETS.has(sk)) {
+          throw new Error(`Invalid sheetKey "${sk}" on ${m.fighterId}.${clipKey}`);
+        }
+        const maxCol = sk === 'default' ? 7 : 3;
+        if (!isIntInRange(f.col, 0, maxCol) || !isIntInRange(f.row, 0, 3)) {
+          throw new Error(`Invalid cell (${f.col},${f.row}) on ${m.fighterId}.${clipKey}`);
+        }
+        if (f.ticks !== undefined && !isIntInRange(f.ticks, 1, 120)) {
+          throw new Error(`Invalid frame ticks on ${m.fighterId}.${clipKey}`);
+        }
+      }
+    }
+    byId.set(m.fighterId, m);
+  }
+
+  const orderedIds = ['firefly', 'danheng'].filter((id) => byId.has(id));
+  if (orderedIds.length !== 2) {
+    throw new Error('Expected both firefly and danheng manifests');
+  }
+
+  const formatCellCall = (f: SerializedFrame): string => {
+    const sk = f.sheetKey && f.sheetKey !== 'default' ? `'${f.sheetKey}'` : 'undefined';
+    const ax = f.anchorX ?? 100;
+    const ay = f.anchorY ?? 192;
+    const hasCustomAnchor = ax !== 100 || ay !== 192;
+    if (hasCustomAnchor) {
+      return `cell(${f.col}, ${f.row}, ${sk}, ${f.ticks ?? 'undefined'}, ${ax}, ${ay})`;
+    }
+    if (f.ticks !== undefined) {
+      return `cell(${f.col}, ${f.row}, ${sk}, ${f.ticks})`;
+    }
+    if (sk !== 'undefined') {
+      return `cell(${f.col}, ${f.row}, ${sk})`;
+    }
+    return `cell(${f.col}, ${f.row})`;
+  };
+
+  const formatManifestConst = (constName: string, titleComment: string, m: SerializedManifest): string => {
+    const sheetsLines = Object.entries(m.sheets)
+      .map(([k, v]) => `    ${k}: '${v}',`)
+      .join('\n');
+
+    const clipBlocks = Object.entries(m.clips)
+      .map(([clipKey, clip]) => {
+        const frameLines = clip.frames.map((f) => `        ${formatCellCall(f)},`).join('\n');
+        return [
+          `    ${clipKey}: {`,
+          `      frames: [`,
+          frameLines,
+          `      ],`,
+          `      ticksPerFrame: ${clip.ticksPerFrame},`,
+          `      loop: ${clip.loop ? 'true' : 'false'},`,
+          `    },`,
+        ].join('\n');
+      })
+      .join('\n');
+
+    return [
+      `/**`,
+      ` * ${titleComment}`,
+      ` */`,
+      `export const ${constName}: CharacterSpriteManifest = {`,
+      `  fighterId: '${m.fighterId}',`,
+      `  sheets: {`,
+      sheetsLines,
+      `  },`,
+      m.portraitUrl ? `  portraitUrl: '${m.portraitUrl}',` : '',
+      `  scale: ${m.scale ?? 1},`,
+      `  hasNativeKnockdown: ${m.hasNativeKnockdown !== false ? 'true' : 'false'},`,
+      `  clips: {`,
+      clipBlocks,
+      `  },`,
+      `};`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const fireflyBlock = formatManifestConst(
+    'FIREFLY_SPRITE_MANIFEST',
+    '流萤 (Firefly) — 128-Frame Proportion-Locked (3.5-Head, 84px Core Height) Multi-Sheet Pixel Atlas.',
+    byId.get('firefly')!,
+  );
+  const danhengBlock = formatManifestConst(
+    'DANHENG_SPRITE_MANIFEST',
+    '丹恒 (Dan Heng) — 128-Frame Proportion-Locked (4.2-Head Sleek, 86px Core Height) Multi-Sheet Pixel Atlas.',
+    byId.get('danheng')!,
+  );
+
+  return `import type { CharacterSpriteManifest, SpriteFrameRect } from './spriteRegistry';
+
+const CELL = 200;
+
+function cell(
+  col: number,
+  row: number,
+  sheetKey?: string,
+  ticks?: number,
+  anchorX = 100,
+  anchorY = 192,
+): SpriteFrameRect {
+  return {
+    x: col * CELL,
+    y: row * CELL,
+    w: CELL,
+    h: CELL,
+    ...(sheetKey ? { sheetKey } : {}),
+    ...(ticks !== undefined ? { ticks } : {}),
+    anchorX,
+    anchorY,
+  };
+}
+
+${fireflyBlock}
+
+${danhengBlock}
+
+export const ALL_SPRITE_MANIFESTS: readonly CharacterSpriteManifest[] = [
+  FIREFLY_SPRITE_MANIFEST,
+  DANHENG_SPRITE_MANIFEST,
+];
+`;
+}
+
+function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > 2 * 1024 * 1024) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf-8')));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(payload));
+}
+
+/**
+ * Dev-only Vite middleware plugin enabling one-click save from the in-app Keyframe Workbench
+ * directly back into `src/render/spriteManifests.ts`.
+ */
+export function studioSavePlugin(rootDir: string): Plugin {
+  const targetFile = path.resolve(rootDir, 'src/render/spriteManifests.ts');
+
+  return {
+    name: 'kosr-studio-save-manifests',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/__studio/save-manifests', async (req, res, next) => {
+        if (req.method === 'GET') {
+          sendJson(res, 200, { ok: true, devSaveAvailable: true });
+          return;
+        }
+        if (req.method !== 'POST') {
+          next();
+          return;
+        }
+        try {
+          const body = (await readJsonBody(req)) as { manifests?: SerializedManifest[] };
+          const source = validateAndSerializeManifests(body?.manifests ?? []);
+          const tmpFile = `${targetFile}.tmp`;
+          await fs.writeFile(tmpFile, source, 'utf-8');
+          await fs.rename(tmpFile, targetFile);
+          sendJson(res, 200, { ok: true, file: 'src/render/spriteManifests.ts' });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          sendJson(res, 400, { ok: false, error: message });
+        }
+      });
+    },
+  };
+}
