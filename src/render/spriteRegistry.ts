@@ -100,6 +100,14 @@ export class SpriteRegistry {
     return this.entries.get(fighterId)?.portrait ?? null;
   }
 
+  getManifest(fighterId: string): CharacterSpriteManifest | null {
+    return this.entries.get(fighterId)?.manifest ?? null;
+  }
+
+  getSheetImage(fighterId: string, sheetKey = 'default'): HTMLImageElement | null {
+    return this.entries.get(fighterId)?.sheets.get(sheetKey) ?? null;
+  }
+
   hasClip(fighterId: string, clipKey: string): boolean {
     return Boolean(this.entries.get(fighterId)?.manifest.clips[clipKey]);
   }

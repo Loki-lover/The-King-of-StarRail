@@ -6,6 +6,7 @@ import { getStageDef, STAGE_LIST } from '@game/data/stages';
 import { GameSession, type PlayMode } from '@game/session/gameSession';
 import { LocalInputManager } from '@input/keyboardInput';
 import { CanvasRenderer } from '@render/canvasRenderer';
+import { AnimationWorkbench } from './studio/animationWorkbench';
 
 function requireEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -23,9 +24,11 @@ function bootstrap(): void {
   const btnModeCpu = requireEl<HTMLButtonElement>('btn-mode-cpu');
   const btnModeTraining = requireEl<HTMLButtonElement>('btn-mode-training');
   const btnDebug = requireEl<HTMLButtonElement>('btn-debug');
+  const btnWorkbench = requireEl<HTMLButtonElement>('btn-workbench');
   const btnRollbackSim = requireEl<HTMLButtonElement>('btn-rollback-sim');
   const btnMute = requireEl<HTMLButtonElement>('btn-mute');
   const btnRestart = requireEl<HTMLButtonElement>('btn-restart');
+  const workbenchRoot = requireEl<HTMLDivElement>('workbench-root');
 
   const input = new LocalInputManager();
   const audio = new SynthAudio();
@@ -51,6 +54,10 @@ function bootstrap(): void {
   };
   syncRendererReset();
 
+  const workbench = new AnimationWorkbench(workbenchRoot, renderer.sprites, () => {
+    updateToolbarState();
+  });
+
   const updateToolbarState = () => {
     const mode = session.getMode();
     const stageDef = getStageDef(session.getStageId());
@@ -59,6 +66,7 @@ function bootstrap(): void {
     btnModeCpu.classList.toggle('active', mode === 'cpu');
     btnModeTraining.classList.toggle('active', mode === 'training');
     btnDebug.classList.toggle('active', renderer.showDebug);
+    btnWorkbench.classList.toggle('active', workbench.isOpen());
     btnSelectModal.classList.toggle('active', selectModalOpen);
 
     const simFrames = session.getRollbackSimLatency();
@@ -209,6 +217,15 @@ function bootstrap(): void {
     updateToolbarState();
   });
 
+  btnWorkbench.addEventListener('click', () => {
+    if (selectModalOpen) {
+      selectModalOpen = false;
+      renderSelectModal();
+    }
+    workbench.toggle(session.getP1Id());
+    updateToolbarState();
+  });
+
   btnRollbackSim.addEventListener('click', () => {
     const nextLatency = session.getRollbackSimLatency() > 0 ? 0 : 4;
     session.setRollbackSimLatency(nextLatency);
@@ -233,6 +250,19 @@ function bootstrap(): void {
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {
     audio.unlock();
+    if (workbench.isOpen()) {
+      if (workbench.handleKeyDown(e)) return;
+    }
+    if (e.code === 'F2') {
+      e.preventDefault();
+      if (selectModalOpen) {
+        selectModalOpen = false;
+        renderSelectModal();
+      }
+      workbench.toggle(session.getP1Id());
+      updateToolbarState();
+      return;
+    }
     if (e.code === 'Tab') {
       e.preventDefault();
       toggleSelectModal();
@@ -256,10 +286,25 @@ function bootstrap(): void {
 
   updateToolbarState();
 
+  // Support opening directly into the Keyframe Workbench via ?studio=1 or #studio
+  if (
+    new URLSearchParams(window.location.search).has('studio') ||
+    window.location.hash === '#studio'
+  ) {
+    workbench.show(session.getP1Id());
+    updateToolbarState();
+  }
+
   let lastTimestamp = performance.now();
   const loop = (now: number) => {
     const deltaMs = now - lastTimestamp;
     lastTimestamp = now;
+
+    if (workbench.isOpen()) {
+      workbench.updateAndRender(deltaMs);
+      requestAnimationFrame(loop);
+      return;
+    }
 
     if (!selectModalOpen) {
       const activeStage = getStageDef(session.getStageId());
