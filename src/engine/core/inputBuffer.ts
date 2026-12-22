@@ -116,7 +116,8 @@ export function updateInputBuffers(fighter: FighterState, def: FighterDef): void
   if (isJustPressed(fighter, InputBits.ULTIMATE)) {
     requested = 'ultimate';
   } else if (isJustPressed(fighter, InputBits.SKILL)) {
-    requested = 'skill';
+    requested =
+      fighter.enhancedFrames > 0 && def.moves.enhanced_skill ? 'enhanced_skill' : 'skill';
   } else if (isJustPressed(fighter, InputBits.HEAVY)) {
     requested = airborne ? 'air_attack' : 'heavy';
   } else if (isJustPressed(fighter, InputBits.LIGHT)) {
@@ -124,6 +125,12 @@ export function updateInputBuffers(fighter: FighterState, def: FighterDef): void
       requested = 'air_attack';
     } else if (fighter.action === 'attack' && fighter.currentMove === 'light_1') {
       requested = 'light_2';
+    } else if (
+      fighter.action === 'attack' &&
+      fighter.currentMove === 'light_2' &&
+      def.moves.light_3
+    ) {
+      requested = 'light_3';
     } else {
       requested = 'light_1';
     }

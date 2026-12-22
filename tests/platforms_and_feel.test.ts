@@ -139,8 +139,8 @@ describe('Jumpable Platforms & Combat Feel Upgrades', () => {
     expect(state.fighters[0].action).toBe('turn');
     expect(evsTurn.some((e) => e.type === 'turn' && e.newFacing === -1)).toBe(true);
 
-    // Hold LEFT through the 6-frame turnaround -> smoothly transitions into `walk_f` running left!
-    for (let f = 0; f < 7; f++) {
+    // Hold LEFT through the 2f @ 12 FPS (10-tick) turnaround -> smoothly transitions into `walk_f` running left!
+    for (let f = 0; f < 11; f++) {
       stepSimulation(state, [InputBits.LEFT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
     }
     expect(state.fighters[0].action).toBe('walk_f');

@@ -41,9 +41,11 @@ export type FighterActionId =
 export type MoveId =
   | 'light_1'
   | 'light_2'
+  | 'light_3'
   | 'heavy'
   | 'air_attack'
   | 'skill'
+  | 'enhanced_skill'
   | 'ultimate';
 
 /**
@@ -83,7 +85,7 @@ export interface ProjectileSpawnDef {
   hitstop: number;
   knockbackX: Fixed;
   knockbackY: Fixed;
-  visualKind: 'wind_blade' | 'fire_wave' | 'energy_orb';
+  visualKind: 'wind_blade' | 'fire_wave' | 'sword_wave' | 'energy_orb';
   color: string;
   hitsMax: number;
 }
@@ -171,5 +173,6 @@ export interface FighterDef {
   ultimateTitle: string;
   enhancedFormName?: string;
   palette: FighterPalette;
-  moves: Record<MoveId, MoveDef>;
+  moves: Record<'light_1' | 'light_2' | 'heavy' | 'air_attack' | 'skill' | 'ultimate', MoveDef> &
+    Partial<Record<'light_3' | 'enhanced_skill', MoveDef>>;
 }

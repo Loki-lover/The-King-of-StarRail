@@ -426,8 +426,76 @@ def pack_cells_into_atlas(
     }
 
 
+def remove_black_vfx_background(img: Image.Image, cutoff: int = 24) -> Image.Image:
+    """
+    Extract glowing fire/energy VFX generated on a pure solid #000000 black background
+    with clean luminous alpha (zero white fringes around glowing flames!).
+    """
+    rgba = img.convert("RGBA")
+    w, h = rgba.size
+    px = rgba.load()
+    assert px is not None
+    for y in range(h):
+        for x in range(w):
+            r, g, b, _ = px[x, y]
+            mx = max(r, g, b)
+            if mx <= cutoff:
+                px[x, y] = (0, 0, 0, 0)
+            else:
+                # Unpremultiply black background smoothly so glowing flame cores stay vivid!
+                t = min(1.0, (mx - cutoff) / max(1.0, 210.0 - cutoff))
+                alpha = int(round(t * 255))
+                scale = 255.0 / max(1, mx) if t < 0.95 else 1.0
+                nr = min(255, int(round(r * min(scale, 1.8))))
+                ng = min(255, int(round(g * min(scale, 1.8))))
+                nb = min(255, int(round(b * min(scale, 1.8))))
+                px[x, y] = (nr, ng, nb, alpha)
+    return rgba
+
+
+def pack_vfx_black_sheet(
+    input_path: Path,
+    output_png: Path,
+    cell_size: int = 200,
+    target_vfx_size: int = 128,
+) -> None:
+    """Pack a 4x4 glowing VFX sprite sheet on pure black background centered in 200x200 cells."""
+    src = Image.open(input_path)
+    clean = remove_black_vfx_background(src)
+    sw, sh = clean.size
+    nom_y = [int(round(r * sh / 4)) for r in range(1, 4)]
+    y_cuts = [0] + find_valley_cuts(clean, nom_y, vertical=False, search_radius=int(sh * 0.06)) + [sh]
+    nom_x = [int(round(c * sw / 4)) for c in range(1, 4)]
+
+    atlas = Image.new("RGBA", (4 * cell_size, 4 * cell_size), (0, 0, 0, 0))
+    for r in range(4):
+        y0, y1 = y_cuts[r], y_cuts[r + 1]
+        row_strip = clean.crop((0, y0, sw, y1))
+        x_cuts = [0] + find_valley_cuts(row_strip, nom_x, vertical=True, search_radius=int(sw * 0.065)) + [sw]
+        for c in range(4):
+            cell = row_strip.crop((x_cuts[c], 0, x_cuts[c + 1], y1 - y0))
+            bbox = cell.getbbox()
+            if not bbox:
+                continue
+            cropped = cell.crop(bbox)
+            cw, ch = cropped.size
+            # Keep wings/waves generous while preserving crisp pixel feel
+            scale = min(target_vfx_size / max(1, max(cw, ch)), (cell_size - 16) / max(1, max(cw, ch)))
+            nw = max(1, int(round(cw * scale)))
+            nh = max(1, int(round(ch * scale)))
+            resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
+            dest_x = c * cell_size + (cell_size - nw) // 2
+            dest_y = r * cell_size + (cell_size - nh) // 2
+            atlas.alpha_composite(resized, (dest_x, dest_y))
+    output_png.parent.mkdir(parents=True, exist_ok=True)
+    atlas.save(output_png, optimize=True)
+    print(f"Packed 16 black-keyed VFX frames -> {output_png} (@ {cell_size}px cells, target={target_vfx_size}px)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--vfx-black-sheet", type=Path, help="Pack a 4x4 glowing VFX sheet on pure black #000000 background.")
+    parser.add_argument("--vfx-size", type=int, default=124, help="Max pixel size for --vfx-black-sheet sprites.")
     parser.add_argument("--single-sheet", type=Path, help="Pack a single 4x4 (16-frame) modular sheet into 800x800.")
     parser.add_argument("--ref-height", type=float, default=0.0, help="Explicit upright core-body height reference for --single-sheet.")
     parser.add_argument("--auto-ref-mode", choices=["idle", "stance", "median", "max85"], default="max85")
@@ -441,6 +509,10 @@ def main() -> None:
     parser.add_argument("--combat-ref-height", type=float, default=0.0)
     parser.add_argument("--tol", type=float, default=105.0)
     args = parser.parse_args()
+
+    if args.vfx_black_sheet:
+        pack_vfx_black_sheet(args.vfx_black_sheet, args.output, cell_size=args.cell_size, target_vfx_size=args.vfx_size)
+        return
 
     if args.single_sheet:
         cells = extract_grid_cells(args.single_sheet, 4, 4, args.tol)

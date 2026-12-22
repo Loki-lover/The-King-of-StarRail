@@ -58,6 +58,7 @@ const CLIP_CATALOG: readonly ClipMeta[] = [
   { key: 'jump_up', label: '跳跃上升 (Jump Up)', category: 'aerial' },
   { key: 'jump_apex', label: '滞空顶点 (Jump Apex)', category: 'aerial' },
   { key: 'jump_fall', label: '跳跃下落 (Jump Fall)', category: 'aerial' },
+  { key: 'landing', label: '落地缓冲 (Landing)', category: 'aerial' },
   { key: 'guard', label: '格挡 (Guard)', category: 'aerial' },
   { key: 'blockstun', label: '格挡受击 (Blockstun)', category: 'aerial' },
   { key: 'parry', label: '黄金弹反 (Parry)', category: 'aerial' },
@@ -65,15 +66,20 @@ const CLIP_CATALOG: readonly ClipMeta[] = [
   { key: 'weakness_broken', label: '弱点击破 (Break)', category: 'aerial' },
   { key: 'knockdown', label: '倒地 (Knockdown)', category: 'aerial' },
   { key: 'wakeup', label: '起身 (Wakeup)', category: 'aerial' },
-  { key: 'ko', label: '战败倒地 (KO)', category: 'aerial' },
+  { key: 'ko', label: '死亡倒地 (Death/KO)', category: 'aerial' },
   { key: 'victory', label: '胜利演出 (Victory)', category: 'aerial' },
   // 攻击与技能
-  { key: 'light_1', label: '普攻一 (Light 1)', category: 'attack' },
-  { key: 'light_2', label: '普攻二 (Light 2)', category: 'attack' },
-  { key: 'heavy', label: '重击 (Heavy)', category: 'attack' },
-  { key: 'air_attack', label: '空中攻击 (Air Attack)', category: 'attack' },
+  { key: 'light_1', label: '轻攻一段 (Slash 1)', category: 'attack' },
+  { key: 'light_2', label: '轻攻二段 (Slash 2)', category: 'attack' },
+  { key: 'light_3', label: '轻攻三段 (Cross Slash)', category: 'attack' },
+  { key: 'heavy', label: '重攻击 (Heavy)', category: 'attack' },
+  { key: 'air_attack', label: '空中攻击 (Air Slash)', category: 'attack' },
   { key: 'skill', label: '战技 (Skill)', category: 'attack' },
+  { key: 'enhanced_skill', label: '强化战技 (Enh Skill)', category: 'attack' },
   { key: 'ultimate', label: '终结技 (Ultimate)', category: 'attack' },
+  { key: 'wing_overlay', label: '独立红翼层 (Wing VFX)', category: 'attack' },
+  { key: 'sword_wave', label: '火焰剑气波 (Sword Wave)', category: 'attack' },
+  { key: 'crimson_slash', label: '赤焰刀光层 (Slash VFX)', category: 'attack' },
 ];
 
 const SHEET_LABELS: Record<string, string> = {
@@ -84,6 +90,14 @@ const SHEET_LABELS: Record<string, string> = {
   s06: 's06 弹反/残影/KO',
   s07: 's07 战技/胜利',
   s08: 's08 终结技/光环',
+  v2_01: '01 移动/待机',
+  v2_02: '02 跳跃/冲刺/弹反',
+  v2_03: '03 轻攻1&2/受击',
+  v2_04: '04 轻攻3/空攻',
+  v2_05: '05 重击/倒地',
+  v2_06: '06 战技/大招',
+  v2_07: '07 强化战技',
+  v2_08: '08 独立红翼/剑气VFX',
 };
 
 const SPEED_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0] as const;
@@ -872,10 +886,13 @@ export class AnimationWorkbench {
 
       const ax = frame.rect.anchorX ?? frame.rect.w / 2;
       const ay = frame.rect.anchorY ?? frame.rect.h - 8;
+      // Center-anchored VFX layers (wings, sword wave, flame slashes) float at chest height in preview!
+      const isCenteredVfx = ay <= 120;
+      const drawY = isCenteredVfx ? originY - Math.round((targetH * 0.52) * this.zoom) : originY;
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.translate(originX, originY);
+      ctx.translate(originX, drawY);
       ctx.scale(this.facing * this.zoom, this.zoom);
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(
@@ -1412,8 +1429,9 @@ export class AnimationWorkbench {
       window.setTimeout(() => this.drawThumbnail(canvas, rect), 180);
       return;
     }
+    const isCenteredVfx = (rect.anchorY ?? 192) <= 120;
     const sx = rect.x + 40;
-    const sy = rect.y + 78;
+    const sy = isCenteredVfx ? rect.y + 40 : rect.y + 78;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(img, sx, sy, 120, 120, 0, 0, canvas.width, canvas.height);
   }
@@ -1564,10 +1582,16 @@ export class AnimationWorkbench {
     grid.innerHTML = '';
 
     const sk = this.activeSheetTab;
-    const cols = sk === 'default' ? 8 : 4;
-    const rows = 4;
+    const loadedImg = this.sprites.getSheetImage(this.fighterId, sk);
+    const cols = loadedImg
+      ? Math.max(4, Math.round(loadedImg.naturalWidth / CELL))
+      : sk === 'default'
+        ? 8
+        : 4;
+    const rows = loadedImg ? Math.max(4, Math.round(loadedImg.naturalHeight / CELL)) : 4;
     grid.style.gridTemplateColumns = 'repeat(4, 1fr)';
 
+    const isVfxSheet = sk === 'v2_08';
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const rect: SpriteFrameRect = {
@@ -1577,7 +1601,7 @@ export class AnimationWorkbench {
           h: CELL,
           ...(sk === 'default' ? {} : { sheetKey: sk }),
           anchorX: 100,
-          anchorY: 192,
+          anchorY: isVfxSheet ? 100 : 192,
         };
         const btn = document.createElement('button');
         btn.className = 'wb-atlas-cell';

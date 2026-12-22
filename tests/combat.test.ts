@@ -38,6 +38,39 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     }
     stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
     expect(state.fighters[0].currentMove).toBe('light_2');
+
+    // Wait for light_2 to hit, clear hitstop, then press LIGHT a third time for Firefly's 3-hit Cross Slash!
+    for (let i = 0; i < 16; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[0].moveHasConnected) break;
+    }
+    expect(state.fighters[0].moveHasConnected).toBe(true);
+    while (state.hitstopFrames > 0) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('light_3');
+  });
+
+  it('switches Firefly Skill to Enhanced Blazing Whirlwind and launches sword_wave projectile during Ultimate', () => {
+    const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, { skipIntro: true });
+    state.fighters[0].x = toFixed(280);
+    state.fighters[1].x = toFixed(480);
+    state.fighters[0].enhancedFrames = 600;
+    state.fighters[0].sp = 3;
+
+    stepSimulation(state, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('enhanced_skill');
+
+    let sawSwordWave = false;
+    for (let i = 0; i < 35; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.projectiles.some((p) => p.visualKind === 'sword_wave')) {
+        sawSwordWave = true;
+        break;
+      }
+    }
+    expect(sawSwordWave).toBe(true);
   });
 
   it('spends 1 SP on Dan Heng Skill and fires a hitting Wind Blade projectile', () => {

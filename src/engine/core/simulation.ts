@@ -400,7 +400,8 @@ function stepFighterBehavior(
       // Attack cancel from forward dash (or air-dash into air_attack!).
       if (fighter.actionFrame >= 3 && fighter.bufferedMove) {
         const rawNext = fighter.bufferedMove;
-        const nextMove: MoveId = rawNext === 'light_2' ? 'light_1' : rawNext;
+        const nextMove: MoveId =
+          rawNext === 'light_2' || rawNext === 'light_3' ? 'light_1' : rawNext;
         if (startMove(state, fighter, def, nextMove, events)) {
           consumeBufferedMove(fighter);
           return;
@@ -621,7 +622,9 @@ function stepFighterBehavior(
       // Turnaround is 100% responsive: instantly cancellable into attacks, jump, dash, or guard!
       if (fighter.bufferedMove) {
         const moveId: MoveId =
-          fighter.bufferedMove === 'light_2' ? 'light_1' : fighter.bufferedMove;
+          fighter.bufferedMove === 'light_2' || fighter.bufferedMove === 'light_3'
+            ? 'light_1'
+            : fighter.bufferedMove;
         if (startMove(state, fighter, def, moveId, events)) {
           consumeBufferedMove(fighter);
           return;
@@ -679,7 +682,9 @@ function stepFighterBehavior(
       // 1. Check buffered attacks first!
       if (fighter.bufferedMove) {
         const moveId: MoveId =
-          fighter.bufferedMove === 'light_2' ? 'light_1' : fighter.bufferedMove;
+          fighter.bufferedMove === 'light_2' || fighter.bufferedMove === 'light_3'
+            ? 'light_1'
+            : fighter.bufferedMove;
         if (startMove(state, fighter, def, moveId, events)) {
           consumeBufferedMove(fighter);
           return;

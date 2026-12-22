@@ -29,7 +29,11 @@ export interface SerializedManifest {
 }
 
 const ALLOWED_FIGHTERS = new Set(['firefly', 'danheng']);
-const ALLOWED_SHEETS = new Set(['default', 's03', 's04', 's05', 's06', 's07', 's08']);
+const ALLOWED_SHEETS = new Set([
+  'default',
+  's03', 's04', 's05', 's06', 's07', 's08',
+  'v2_01', 'v2_02', 'v2_03', 'v2_04', 'v2_05', 'v2_06', 'v2_07', 'v2_08',
+]);
 
 function isIntInRange(val: unknown, min: number, max: number): val is number {
   return typeof val === 'number' && Number.isInteger(val) && val >= min && val <= max;

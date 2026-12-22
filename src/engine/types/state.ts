@@ -82,7 +82,7 @@ export interface ProjectileState {
   hitsRemaining: number;
   hitCooldown: number;
   element: ElementType;
-  visualKind: 'wind_blade' | 'fire_wave' | 'energy_orb';
+  visualKind: 'wind_blade' | 'fire_wave' | 'sword_wave' | 'energy_orb';
   color: string;
 }
 

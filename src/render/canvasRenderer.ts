@@ -136,6 +136,32 @@ export class CanvasRenderer {
     }
 
     for (const proj of state.projectiles) {
+      if (proj.visualKind === 'sword_wave') {
+        const waveSprite = this.sprites.resolveFrame('firefly', 'sword_wave', state.frame, true);
+        if (waveSprite) {
+          const px = Math.round(fromFixed(proj.x) - camX);
+          const py = Math.round(stage.floorImageY - fromFixed(proj.y) - camY);
+          const ax = (waveSprite.rect.anchorX ?? waveSprite.rect.w / 2) * waveSprite.scale;
+          const ay = (waveSprite.rect.anchorY ?? waveSprite.rect.h / 2) * waveSprite.scale;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.scale(proj.facing, 1);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(
+            waveSprite.image,
+            waveSprite.rect.x,
+            waveSprite.rect.y,
+            waveSprite.rect.w,
+            waveSprite.rect.h,
+            Math.round(-ax),
+            Math.round(-ay),
+            Math.round(waveSprite.rect.w * waveSprite.scale),
+            Math.round(waveSprite.rect.h * waveSprite.scale),
+          );
+          ctx.restore();
+          continue;
+        }
+      }
       renderProjectile(ctx, proj, stage.floorImageY, camX, camY, state.frame);
     }
 
@@ -386,13 +412,13 @@ export class CanvasRenderer {
       ctx.globalAlpha = 0.65;
     }
 
-    // Firefly Complete Combustion flaming aura halo behind sprite.
+    // Firefly Complete Combustion / Crimson Wings layered awakening visual!
     if (fighter.enhancedFrames > 0) {
       const auraPulse = 36 + Math.sin(globalFrame * 0.25) * 4;
       const grad = ctx.createRadialGradient(0, -40, 4, 0, -40, auraPulse);
-      grad.addColorStop(0, 'rgba(255, 145, 36, 0.46)');
-      grad.addColorStop(0.6, 'rgba(255, 92, 24, 0.22)');
-      grad.addColorStop(1, 'rgba(255, 92, 24, 0)');
+      grad.addColorStop(0, 'rgba(255, 77, 46, 0.44)');
+      grad.addColorStop(0.6, 'rgba(239, 68, 68, 0.22)');
+      grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(0, -40, auraPulse, 0, Math.PI * 2);
@@ -402,6 +428,48 @@ export class CanvasRenderer {
     ctx.scale(fighter.facing * scaleX, scaleY);
     if (rot !== 0) {
       ctx.rotate(rot);
+    }
+
+    // Layer A (BEHIND fighter): Independent Back-Mounted Crimson Wing Overlay!
+    // Follows fighter's back shoulder anchor with subtle velocity tilt so we reuse all normal frames cleanly.
+    const showBackWings =
+      fighter.enhancedFrames > 0 &&
+      fighter.action !== 'ko' &&
+      !(
+        fighter.action === 'attack' &&
+        (fighter.currentMove === 'ultimate' || fighter.currentMove === 'enhanced_skill')
+      ) &&
+      this.sprites.hasClip(fighter.fighterId, 'wing_overlay');
+    if (showBackWings) {
+      const wingSprite = this.sprites.resolveFrame(
+        fighter.fighterId,
+        'wing_overlay',
+        globalFrame,
+        true,
+      );
+      if (wingSprite) {
+        const vxPx = fromFixed(fighter.vx) * fighter.facing;
+        const wingTilt = Math.max(-0.22, Math.min(0.22, -vxPx * 0.025));
+        const wingY = fighter.action === 'crouch' ? -32 : -46;
+        const wAx = (wingSprite.rect.anchorX ?? wingSprite.rect.w / 2) * wingSprite.scale;
+        const wAy = (wingSprite.rect.anchorY ?? wingSprite.rect.h / 2) * wingSprite.scale;
+        ctx.save();
+        ctx.translate(-5, wingY);
+        ctx.rotate(wingTilt);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          wingSprite.image,
+          wingSprite.rect.x,
+          wingSprite.rect.y,
+          wingSprite.rect.w,
+          wingSprite.rect.h,
+          Math.round(-wAx),
+          Math.round(-wAy),
+          Math.round(wingSprite.rect.w * wingSprite.scale),
+          Math.round(wingSprite.rect.h * wingSprite.scale),
+        );
+        ctx.restore();
+      }
     }
 
     ctx.imageSmoothingEnabled = false;
@@ -416,6 +484,57 @@ export class CanvasRenderer {
       Math.round(rect.w * scale),
       Math.round(rect.h * scale),
     );
+
+    // Layer B (IN FRONT OF fighter, Additive blend): Crimson Flame Slash Overlay during Awakened attacks!
+    if (
+      fighter.enhancedFrames > 0 &&
+      fighter.action === 'attack' &&
+      fighter.currentMove &&
+      fighter.currentMove !== 'ultimate' &&
+      fighter.currentMove !== 'enhanced_skill'
+    ) {
+      const moveDef = def.moves[fighter.currentMove];
+      const inActiveWindow = moveDef?.hitboxes.some(
+        (hb) => fighter.actionFrame >= hb.startFrame - 1 && fighter.actionFrame <= hb.endFrame + 2,
+      );
+      if (inActiveWindow) {
+        const slashClipKey = `crimson_slash_${fighter.currentMove}`;
+        const fallbackKey = this.sprites.hasClip(fighter.fighterId, slashClipKey)
+          ? slashClipKey
+          : this.sprites.hasClip(fighter.fighterId, 'crimson_slash')
+            ? 'crimson_slash'
+            : null;
+        if (fallbackKey) {
+          const slashSprite = this.sprites.resolveFrame(
+            fighter.fighterId,
+            fallbackKey,
+            fighter.actionFrame,
+            true,
+          );
+          if (slashSprite) {
+            const sAx = (slashSprite.rect.anchorX ?? slashSprite.rect.w / 2) * slashSprite.scale;
+            const sAy = (slashSprite.rect.anchorY ?? slashSprite.rect.h / 2) * slashSprite.scale;
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.globalAlpha = 0.88;
+            ctx.translate(22, -40);
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(
+              slashSprite.image,
+              slashSprite.rect.x,
+              slashSprite.rect.y,
+              slashSprite.rect.w,
+              slashSprite.rect.h,
+              Math.round(-sAx),
+              Math.round(-sAy),
+              Math.round(slashSprite.rect.w * slashSprite.scale),
+              Math.round(slashSprite.rect.h * slashSprite.scale),
+            );
+            ctx.restore();
+          }
+        }
+      }
+    }
 
     if (fighter.action === 'guard' || fighter.action === 'blockstun') {
       ctx.strokeStyle = fighter.guardJustPressedFrames > 0 ? '#fef08a' : '#7dd3fc';

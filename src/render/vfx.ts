@@ -289,20 +289,40 @@ export class VfxManager {
 
   update(state: Readonly<GameState>, floorImageY: number): void {
     for (const f of state.fighters) {
-      if (f.enhancedFrames > 0 && state.frame % 3 === 0) {
-        const fx = fromFixed(f.x) + (Math.random() - 0.5) * 38;
-        const fy = floorImageY - fromFixed(f.y) - 10 - Math.random() * 58;
-        this.particles.push({
-          x: fx,
-          y: fy,
-          vx: (Math.random() - 0.5) * 1.1,
-          vy: -1.0 - Math.random() * 1.5,
-          size: Math.random() > 0.5 ? 3 : 2,
-          color: Math.random() > 0.35 ? '#ff7a1f' : '#fde047',
-          life: 22,
-          maxLife: 22,
-          gravity: -0.02,
-        });
+      if (f.enhancedFrames > 0) {
+        // Gentle rising crimson/orange embers around Awakened wings & body
+        if (state.frame % 3 === 0) {
+          const fx = fromFixed(f.x) + (Math.random() - 0.5) * 42;
+          const fy = floorImageY - fromFixed(f.y) - 10 - Math.random() * 60;
+          this.particles.push({
+            x: fx,
+            y: fy,
+            vx: (Math.random() - 0.5) * 1.1,
+            vy: -1.1 - Math.random() * 1.5,
+            size: Math.random() > 0.5 ? 3 : 2,
+            color: Math.random() > 0.4 ? '#ff4d2e' : Math.random() > 0.4 ? '#ff8c24' : '#fde047',
+            life: 22,
+            maxLife: 22,
+            gravity: -0.02,
+          });
+        }
+        // Blade-tip crimson ember trail during Awakened attacks!
+        if (f.action === 'attack' && state.frame % 2 === 0) {
+          const tipX = fromFixed(f.x) + f.facing * (18 + Math.random() * 26);
+          const tipY = floorImageY - fromFixed(f.y) - 24 - Math.random() * 34;
+          this.particles.push({
+            x: tipX,
+            y: tipY,
+            vx: f.facing * (1.2 + Math.random() * 1.8),
+            vy: (Math.random() - 0.5) * 1.6,
+            size: 2,
+            color: Math.random() > 0.35 ? '#ff3b30' : '#fde047',
+            life: 14,
+            maxLife: 14,
+            gravity: 0.02,
+            streak: true,
+          });
+        }
       }
     }
 
