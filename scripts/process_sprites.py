@@ -136,9 +136,36 @@ def remove_background_floodfill(img: Image.Image, tol: float = 105.0) -> Image.I
                 cap = min(r, b, g + 16)
                 px[x, y] = (cap, g, cap, a)
     elif bg[0] > 235 and bg[1] > 235 and bg[2] > 235:
-        # Clean enclosed near-white pockets between legs / arms / weapons via simple flood from white-only interior holes
-        # ONLY clear pixels that are nearly pure white (>242 all channels) AND part of a sizable enclosed gap,
-        # while keeping white clothing which is shaded (<240 or touches dark outline).
+        # Remove sizable enclosed pure-white pockets trapped inside closed fiery slash rings,
+        # between legs, or between wing blades, while preserving shaded white sleeves & highlights.
+        min_pocket_area = max(90, int((w * h) / 26000))
+        seen_white = bytearray(w * h)
+        for sy in range(1, h - 1):
+            for sx in range(1, w - 1):
+                sidx = sy * w + sx
+                if seen_white[sidx]:
+                    continue
+                r, g, b, a = px[sx, sy]
+                if a == 0 or not (r >= 244 and g >= 244 and b >= 244):
+                    continue
+                comp: list[tuple[int, int]] = []
+                wq: deque[tuple[int, int]] = deque([(sx, sy)])
+                seen_white[sidx] = 1
+                while wq:
+                    cx, cy = wq.popleft()
+                    comp.append((cx, cy))
+                    for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                        if 0 <= nx < w and 0 <= ny < h:
+                            nidx = ny * w + nx
+                            if not seen_white[nidx]:
+                                nr, ng, nb, na = px[nx, ny]
+                                if na > 0 and nr >= 242 and ng >= 242 and nb >= 242:
+                                    seen_white[nidx] = 1
+                                    wq.append((nx, ny))
+                if len(comp) >= min_pocket_area:
+                    for cx, cy in comp:
+                        px[cx, cy] = (0, 0, 0, 0)
+
         for _ in range(1):
             to_clear_w: list[tuple[int, int]] = []
             for y in range(1, h - 1):
@@ -206,6 +233,9 @@ def is_vfx_pixel(r: int, g: int, b: int) -> bool:
         return True
     # Bright fiery orange/gold/yellow SAM wings, parry sparks, golden transformation pillar
     if r >= 185 and sat >= 68 and (r - b) >= 65 and g >= 85:
+        return True
+    # Bright crimson-red / scarlet mecha plasma wings & flame slash rings
+    if r >= 175 and (r - g) >= 55 and (r - b) >= 55:
         return True
     # Very pale glowing white-cyan/white-mint energy core
     if mx >= 215 and g >= 215 and b >= 200 and (g - r) >= 10:
@@ -492,10 +522,142 @@ def pack_vfx_black_sheet(
     print(f"Packed 16 black-keyed VFX frames -> {output_png} (@ {cell_size}px cells, target={target_vfx_size}px)")
 
 
+def find_bright_core_centroid(img: Image.Image) -> tuple[float, float]:
+    """Find the centroid of the brightest white-orange emitter core inside a black-keyed VFX cell."""
+    w, h = img.size
+    px = img.load()
+    assert px is not None
+    sum_x = 0.0
+    sum_y = 0.0
+    sum_w = 0.0
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a > 180 and r >= 245 and g >= 215 and b >= 145:
+                weight = float((r + g + b) - 600)
+                sum_x += x * weight
+                sum_y += y * weight
+                sum_w += weight
+    if sum_w > 0:
+        return sum_x / sum_w, sum_y / sum_w
+    bbox = img.getbbox()
+    if bbox:
+        return (bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0
+    return w / 2.0, h / 2.0
+
+
+def find_upper_blade_radius(img: Image.Image, core_x: float, core_y: float) -> float:
+    """
+    Measure distance from the emitter core to the topmost solid crimson blade tip
+    (ignoring detached thin sparks/ribbons) so every wing frame locks to the exact
+    same physical wing blade size with zero shrink/grow pulse across the loop.
+    """
+    w, h = img.size
+    px = img.load()
+    assert px is not None
+    # Collect solid crimson wing pixels in the upper-left main blade quadrant (y < core_y)
+    # Use the 99th percentile distance so stray single-pixel sparks cannot skew blade size.
+    dists: list[float] = []
+    for y in range(0, min(h, int(core_y))):
+        for x in range(0, min(w, int(core_x))):
+            r, g, b, a = px[x, y]
+            if a >= 175 and r >= 150 and (r - b) >= 55:
+                dists.append(math.hypot(core_x - x, core_y - y))
+    if not dists:
+        return 220.0
+    dists.sort()
+    return dists[min(len(dists) - 1, int(len(dists) * 0.992))]
+
+
+def patch_vfx_wings_into_sheet(
+    wings_src_path: Path,
+    target_vfx_png: Path,
+    source_indices: list[int],
+    cell_size: int = 200,
+    target_wing_span: int = 108,
+) -> None:
+    """
+    Extract glowing mecha energy wings from a 4x4 pure-black sheet, normalize each frame
+    by its solid upper blade tip distance from the bright white-orange emitter core, lock
+    that emitter core dead-center at (cell_size/2, cell_size/2), and patch them into
+    the first len(source_indices) cells of target_vfx_png while keeping all other cells intact.
+    """
+    src = Image.open(wings_src_path)
+    clean = remove_black_vfx_background(src, cutoff=22)
+    sw, sh = clean.size
+    nom_y = [int(round(r * sh / 4)) for r in range(1, 4)]
+    y_cuts = [0] + find_valley_cuts(clean, nom_y, vertical=False, search_radius=int(sh * 0.06)) + [sh]
+    nom_x = [int(round(c * sw / 4)) for c in range(1, 4)]
+
+    all_cells: list[Image.Image] = []
+    for r in range(4):
+        y0, y1 = y_cuts[r], y_cuts[r + 1]
+        row_strip = clean.crop((0, y0, sw, y1))
+        x_cuts = [0] + find_valley_cuts(row_strip, nom_x, vertical=True, search_radius=int(sw * 0.065)) + [sw]
+        for c in range(4):
+            all_cells.append(row_strip.crop((x_cuts[c], 0, x_cuts[c + 1], y1 - y0)))
+
+    selected = [all_cells[i] for i in source_indices]
+    # Target upper-blade tip radius = ~58% of target_wing_span (matches Firefly's 84px mecha ult wings!)
+    target_blade_radius = target_wing_span * 0.58
+
+    atlas = Image.open(target_vfx_png).convert("RGBA")
+    anchor_x = cell_size // 2
+    anchor_y = cell_size // 2
+
+    scales_used: list[str] = []
+    for dst_idx, cell in enumerate(selected):
+        r = dst_idx // 4
+        c = dst_idx % 4
+        dest_x = c * cell_size
+        dest_y = r * cell_size
+        # Clear destination cell completely before pasting new mecha wings
+        atlas.paste((0, 0, 0, 0), (dest_x, dest_y, dest_x + cell_size, dest_y + cell_size))
+
+        bb = cell.getbbox()
+        if not bb:
+            continue
+        cropped = cell.crop(bb)
+        core_x, core_y = find_bright_core_centroid(cropped)
+        blade_r = find_upper_blade_radius(cropped, core_x, core_y)
+        frame_scale = target_blade_radius / max(1.0, blade_r)
+        scales_used.append(f"{frame_scale:.4f}")
+
+        cw, ch = cropped.size
+        nw = max(1, int(round(cw * frame_scale)))
+        nh = max(1, int(round(ch * frame_scale)))
+        resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
+
+        scaled_core_x = core_x * frame_scale
+        scaled_core_y = core_y * frame_scale
+        local_x = int(round(anchor_x - scaled_core_x))
+        local_y = int(round(anchor_y - scaled_core_y))
+
+        # Clamp gently within cell bounds if extreme plasma spark reaches edge
+        if local_x < 2:
+            local_x = 2
+        elif local_x + nw > cell_size - 2:
+            local_x = cell_size - 2 - nw
+        if local_y < 2:
+            local_y = 2
+        elif local_y + nh > cell_size - 2:
+            local_y = cell_size - 2 - nh
+
+        atlas.alpha_composite(resized, (dest_x + local_x, dest_y + local_y))
+
+    atlas.save(target_vfx_png, optimize=True)
+    print(
+        f"Patched {len(selected)} blade-locked mecha wing frames (indices={source_indices}, "
+        f"target_blade_r={target_blade_radius:.1f}px, scales={scales_used}) -> {target_vfx_png}"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--vfx-black-sheet", type=Path, help="Pack a 4x4 glowing VFX sheet on pure black #000000 background.")
-    parser.add_argument("--vfx-size", type=int, default=124, help="Max pixel size for --vfx-black-sheet sprites.")
+    parser.add_argument("--patch-vfx-wings", type=Path, help="Patch emitter-locked mecha wings from a 4x4 black sheet into --output.")
+    parser.add_argument("--wing-indices", type=str, default="9,10,11,12,13,14", help="Comma-separated source cell indices (0..15) for --patch-vfx-wings.")
+    parser.add_argument("--vfx-size", type=int, default=124, help="Max pixel size for --vfx-black-sheet or --patch-vfx-wings sprites.")
     parser.add_argument("--single-sheet", type=Path, help="Pack a single 4x4 (16-frame) modular sheet into 800x800.")
     parser.add_argument("--ref-height", type=float, default=0.0, help="Explicit upright core-body height reference for --single-sheet.")
     parser.add_argument("--auto-ref-mode", choices=["idle", "stance", "median", "max85"], default="max85")
@@ -512,6 +674,17 @@ def main() -> None:
 
     if args.vfx_black_sheet:
         pack_vfx_black_sheet(args.vfx_black_sheet, args.output, cell_size=args.cell_size, target_vfx_size=args.vfx_size)
+        return
+
+    if args.patch_vfx_wings:
+        indices = [int(x.strip()) for x in args.wing_indices.split(",") if x.strip()]
+        patch_vfx_wings_into_sheet(
+            args.patch_vfx_wings,
+            args.output,
+            source_indices=indices,
+            cell_size=args.cell_size,
+            target_wing_span=args.vfx_size,
+        )
         return
 
     if args.single_sheet:

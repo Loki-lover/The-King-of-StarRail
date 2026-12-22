@@ -268,7 +268,10 @@ export class CanvasRenderer {
       const activeTrail =
         f.action === 'dash_f' ||
         f.action === 'dash_b' ||
-        (f.action === 'attack' && (f.currentMove === 'skill' || f.currentMove === 'ultimate')) ||
+        (f.action === 'attack' &&
+          (f.currentMove === 'skill' ||
+            f.currentMove === 'enhanced_skill' ||
+            f.currentMove === 'ultimate')) ||
         (f.enhancedFrames > 0 && state.frame % 6 === 0);
 
       if (activeTrail && state.frame % 3 === 0) {
@@ -449,12 +452,21 @@ export class CanvasRenderer {
       );
       if (wingSprite) {
         const vxPx = fromFixed(fighter.vx) * fighter.facing;
-        const wingTilt = Math.max(-0.22, Math.min(0.22, -vxPx * 0.025));
-        const wingY = fighter.action === 'crouch' ? -32 : -46;
+        const wingTilt = Math.max(-0.2, Math.min(0.16, -vxPx * 0.024));
+        const isLeaning =
+          fighter.action === 'walk_f' ||
+          fighter.action === 'dash_f' ||
+          fighter.action === 'dash_b' ||
+          (!fighter.grounded && fighter.action === 'airborne' && Math.abs(vxPx) > 2);
+        const isLow =
+          fighter.action === 'crouch' ||
+          fighter.action === 'jump_squat';
+        const wingX = isLeaning ? -8 : isLow ? -4 : -2;
+        const wingY = isLow ? -34 : isLeaning ? -44 : -48;
         const wAx = (wingSprite.rect.anchorX ?? wingSprite.rect.w / 2) * wingSprite.scale;
         const wAy = (wingSprite.rect.anchorY ?? wingSprite.rect.h / 2) * wingSprite.scale;
         ctx.save();
-        ctx.translate(-5, wingY);
+        ctx.translate(wingX, wingY);
         ctx.rotate(wingTilt);
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(
