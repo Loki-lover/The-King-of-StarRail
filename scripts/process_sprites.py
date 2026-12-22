@@ -293,6 +293,7 @@ def pack_cells_into_atlas(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--move-sheet", type=Path)
+    parser.add_argument("--legacy-move-sheet", type=Path)
     parser.add_argument("--combat-sheet", type=Path)
     parser.add_argument("--legacy-combat-sheet", type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -314,6 +315,25 @@ def main() -> None:
         print(f"Move sheet ref_h={ref_h:.1f} -> scale={move_scale:.4f}")
         for name, cell in zip(MOVE_16_NAMES, move_cells):
             named_cells.append((name, cell, move_scale))
+
+    if args.legacy_move_sheet:
+        # Extract the 6 sleek 3.5-head movement/reaction poses from a 4x3 sheet:
+        # (0: idle, 1: dash/run, 2: jump, 3: crouch, 10: guard, 11: hit)
+        leg_move = extract_grid_cells(args.legacy_move_sheet, 4, 3, args.tol)
+        ref_h = args.move_ref_height if args.move_ref_height > 0 else float(measure_cell_height(leg_move[0]))
+        move_scale = args.char_height / max(1.0, ref_h)
+        print(f"Legacy move sheet ref_h={ref_h:.1f} -> scale={move_scale:.4f}")
+        leg_move_map = [
+            ("idle_0", 0),
+            ("run_0", 1),
+            ("jump_up", 2),
+            ("crouch", 3),
+            ("guard", 10),
+            ("hit_0", 11),
+        ]
+        for name, idx in leg_move_map:
+            if idx < len(leg_move):
+                named_cells.append((name, leg_move[idx], move_scale))
 
     if args.combat_sheet:
         combat_cells = extract_grid_cells(args.combat_sheet, 4, 4, args.tol)
