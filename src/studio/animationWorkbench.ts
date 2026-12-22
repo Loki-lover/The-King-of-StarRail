@@ -80,6 +80,8 @@ const CLIP_CATALOG: readonly ClipMeta[] = [
   { key: 'wing_overlay', label: '独立红翼层 (Wing VFX)', category: 'attack' },
   { key: 'sword_wave', label: '火焰剑气波 (Sword Wave)', category: 'attack' },
   { key: 'crimson_slash', label: '赤焰刀光层 (Slash VFX)', category: 'attack' },
+  { key: 'ult_beam', label: '风压光柱层 (Ult Beam)', category: 'attack' },
+  { key: 'wind_blade', label: '翡翠风刃波 (Wind Blade)', category: 'attack' },
 ];
 
 const SHEET_LABELS: Record<string, string> = {
@@ -98,6 +100,13 @@ const SHEET_LABELS: Record<string, string> = {
   v2_06: '06 战技/大招',
   v2_07: '07 强化战技',
   v2_08: '08 独立红翼/剑气VFX',
+  dh_01: '01 移动/待机',
+  dh_02: '02 跳跃/冲刺/弹反',
+  dh_03: '03 轻攻1&2/受击',
+  dh_04: '04 轻攻3/空攻',
+  dh_05: '05 重击/倒地',
+  dh_06: '06 战技疾雨/大招',
+  dh_07: '07 风压光柱/风刃VFX',
 };
 
 const SPEED_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0] as const;

@@ -33,6 +33,7 @@ const ALLOWED_SHEETS = new Set([
   'default',
   's03', 's04', 's05', 's06', 's07', 's08',
   'v2_01', 'v2_02', 'v2_03', 'v2_04', 'v2_05', 'v2_06', 'v2_07', 'v2_08',
+  'dh_01', 'dh_02', 'dh_03', 'dh_04', 'dh_05', 'dh_06', 'dh_07',
 ]);
 
 function isIntInRange(val: unknown, min: number, max: number): val is number {

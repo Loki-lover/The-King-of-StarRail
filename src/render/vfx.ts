@@ -324,6 +324,35 @@ export class VfxManager {
           });
         }
       }
+      // Dan Heng Ultimate ink-green wind vortex & drifting crimson maple leaf pixels!
+      if (
+        f.fighterId === 'danheng' &&
+        f.action === 'attack' &&
+        f.currentMove === 'ultimate' &&
+        state.frame % 2 === 0
+      ) {
+        const fx = fromFixed(f.x) + (Math.random() - 0.5) * 56;
+        const fy = floorImageY - fromFixed(f.y) - 12 - Math.random() * 68;
+        const isMaple = Math.random() < 0.36;
+        this.particles.push({
+          x: fx,
+          y: fy,
+          vx: f.facing * (isMaple ? 1.4 + Math.random() * 1.6 : 2.8 + Math.random() * 2.2),
+          vy: isMaple ? 0.5 + Math.random() * 1.1 : -0.6 + Math.random() * 1.4,
+          size: isMaple ? 3 : 2,
+          color: isMaple
+            ? Math.random() > 0.4
+              ? '#dc2626'
+              : '#f87171'
+            : Math.random() > 0.5
+              ? '#10b981'
+              : '#6ee7b7',
+          life: isMaple ? 28 : 16,
+          maxLife: isMaple ? 28 : 16,
+          gravity: isMaple ? 0.03 : 0,
+          streak: !isMaple,
+        });
+      }
     }
 
     for (let i = this.particles.length - 1; i >= 0; i--) {

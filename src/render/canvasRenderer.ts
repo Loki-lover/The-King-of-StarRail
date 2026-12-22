@@ -136,27 +136,38 @@ export class CanvasRenderer {
     }
 
     for (const proj of state.projectiles) {
-      if (proj.visualKind === 'sword_wave') {
-        const waveSprite = this.sprites.resolveFrame('firefly', 'sword_wave', state.frame, true);
-        if (waveSprite) {
+      const spriteClip =
+        proj.visualKind === 'sword_wave'
+          ? { fighterId: 'firefly', clipKey: 'sword_wave' }
+          : proj.visualKind === 'wind_blade'
+            ? { fighterId: 'danheng', clipKey: 'wind_blade' }
+            : null;
+      if (spriteClip && this.sprites.hasClip(spriteClip.fighterId, spriteClip.clipKey)) {
+        const projSprite = this.sprites.resolveFrame(
+          spriteClip.fighterId,
+          spriteClip.clipKey,
+          state.frame,
+          true,
+        );
+        if (projSprite) {
           const px = Math.round(fromFixed(proj.x) - camX);
           const py = Math.round(stage.floorImageY - fromFixed(proj.y) - camY);
-          const ax = (waveSprite.rect.anchorX ?? waveSprite.rect.w / 2) * waveSprite.scale;
-          const ay = (waveSprite.rect.anchorY ?? waveSprite.rect.h / 2) * waveSprite.scale;
+          const ax = (projSprite.rect.anchorX ?? projSprite.rect.w / 2) * projSprite.scale;
+          const ay = (projSprite.rect.anchorY ?? projSprite.rect.h / 2) * projSprite.scale;
           ctx.save();
           ctx.translate(px, py);
           ctx.scale(proj.facing, 1);
           ctx.imageSmoothingEnabled = false;
           ctx.drawImage(
-            waveSprite.image,
-            waveSprite.rect.x,
-            waveSprite.rect.y,
-            waveSprite.rect.w,
-            waveSprite.rect.h,
+            projSprite.image,
+            projSprite.rect.x,
+            projSprite.rect.y,
+            projSprite.rect.w,
+            projSprite.rect.h,
             Math.round(-ax),
             Math.round(-ay),
-            Math.round(waveSprite.rect.w * waveSprite.scale),
-            Math.round(waveSprite.rect.h * waveSprite.scale),
+            Math.round(projSprite.rect.w * projSprite.scale),
+            Math.round(projSprite.rect.h * projSprite.scale),
           );
           ctx.restore();
           continue;
@@ -496,6 +507,43 @@ export class CanvasRenderer {
       Math.round(rect.w * scale),
       Math.round(rect.h * scale),
     );
+
+    // Independent Ultimate VFX Beam Overlay (e.g., Dan Heng's 4f Diagonal Dragon Wind Shockwave Beam!)
+    if (
+      fighter.action === 'attack' &&
+      fighter.currentMove === 'ultimate' &&
+      fighter.actionFrame >= 10 &&
+      fighter.actionFrame <= 30 &&
+      this.sprites.hasClip(fighter.fighterId, 'ult_beam')
+    ) {
+      const beamSprite = this.sprites.resolveFrame(
+        fighter.fighterId,
+        'ult_beam',
+        fighter.actionFrame - 10,
+        true,
+      );
+      if (beamSprite) {
+        const bAx = (beamSprite.rect.anchorX ?? beamSprite.rect.w / 2) * beamSprite.scale;
+        const bAy = (beamSprite.rect.anchorY ?? beamSprite.rect.h / 2) * beamSprite.scale;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.94;
+        ctx.translate(38, -42);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          beamSprite.image,
+          beamSprite.rect.x,
+          beamSprite.rect.y,
+          beamSprite.rect.w,
+          beamSprite.rect.h,
+          Math.round(-bAx),
+          Math.round(-bAy),
+          Math.round(beamSprite.rect.w * beamSprite.scale),
+          Math.round(beamSprite.rect.h * beamSprite.scale),
+        );
+        ctx.restore();
+      }
+    }
 
     // Layer B (IN FRONT OF fighter, Additive blend): Crimson Flame Slash Overlay during Awakened attacks!
     if (

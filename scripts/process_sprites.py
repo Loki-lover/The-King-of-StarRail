@@ -55,7 +55,11 @@ def is_bg_like(r: int, g: int, b: int, bg: tuple[int, int, int], tol: float) -> 
     return False
 
 
-def remove_background_floodfill(img: Image.Image, tol: float = 105.0) -> Image.Image:
+def remove_background_floodfill(
+    img: Image.Image,
+    tol: float = 105.0,
+    cut_white_pockets: bool = False,
+) -> Image.Image:
     rgba = img.convert("RGBA")
     w, h = rgba.size
     px = rgba.load()
@@ -136,35 +140,36 @@ def remove_background_floodfill(img: Image.Image, tol: float = 105.0) -> Image.I
                 cap = min(r, b, g + 16)
                 px[x, y] = (cap, g, cap, a)
     elif bg[0] > 235 and bg[1] > 235 and bg[2] > 235:
-        # Remove sizable enclosed pure-white pockets trapped inside closed fiery slash rings,
-        # between legs, or between wing blades, while preserving shaded white sleeves & highlights.
-        min_pocket_area = max(90, int((w * h) / 26000))
-        seen_white = bytearray(w * h)
-        for sy in range(1, h - 1):
-            for sx in range(1, w - 1):
-                sidx = sy * w + sx
-                if seen_white[sidx]:
-                    continue
-                r, g, b, a = px[sx, sy]
-                if a == 0 or not (r >= 244 and g >= 244 and b >= 244):
-                    continue
-                comp: list[tuple[int, int]] = []
-                wq: deque[tuple[int, int]] = deque([(sx, sy)])
-                seen_white[sidx] = 1
-                while wq:
-                    cx, cy = wq.popleft()
-                    comp.append((cx, cy))
-                    for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
-                        if 0 <= nx < w and 0 <= ny < h:
-                            nidx = ny * w + nx
-                            if not seen_white[nidx]:
-                                nr, ng, nb, na = px[nx, ny]
-                                if na > 0 and nr >= 242 and ng >= 242 and nb >= 242:
-                                    seen_white[nidx] = 1
-                                    wq.append((nx, ny))
-                if len(comp) >= min_pocket_area:
-                    for cx, cy in comp:
-                        px[cx, cy] = (0, 0, 0, 0)
+        if cut_white_pockets:
+            # Opt-in: remove sizable enclosed pure-white pockets trapped inside closed fiery rings.
+            # Keep disabled for characters wearing white coats/jackets (e.g. Dan Heng)!
+            min_pocket_area = max(90, int((w * h) / 26000))
+            seen_white = bytearray(w * h)
+            for sy in range(1, h - 1):
+                for sx in range(1, w - 1):
+                    sidx = sy * w + sx
+                    if seen_white[sidx]:
+                        continue
+                    r, g, b, a = px[sx, sy]
+                    if a == 0 or not (r >= 244 and g >= 244 and b >= 244):
+                        continue
+                    comp: list[tuple[int, int]] = []
+                    wq: deque[tuple[int, int]] = deque([(sx, sy)])
+                    seen_white[sidx] = 1
+                    while wq:
+                        cx, cy = wq.popleft()
+                        comp.append((cx, cy))
+                        for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                            if 0 <= nx < w and 0 <= ny < h:
+                                nidx = ny * w + nx
+                                if not seen_white[nidx]:
+                                    nr, ng, nb, na = px[nx, ny]
+                                    if na > 0 and nr >= 242 and ng >= 242 and nb >= 242:
+                                        seen_white[nidx] = 1
+                                        wq.append((nx, ny))
+                    if len(comp) >= min_pocket_area:
+                        for cx, cy in comp:
+                            px[cx, cy] = (0, 0, 0, 0)
 
         for _ in range(1):
             to_clear_w: list[tuple[int, int]] = []
@@ -359,9 +364,10 @@ def extract_grid_cells(
     cols: int,
     rows: int,
     tol: float,
+    cut_white_pockets: bool = False,
 ) -> list[Image.Image]:
     src = Image.open(input_path)
-    clean = remove_background_floodfill(src, tol=tol)
+    clean = remove_background_floodfill(src, tol=tol, cut_white_pockets=cut_white_pockets)
     sw, sh = clean.size
 
     nom_y = [int(round(r * sh / rows)) for r in range(1, rows)]
@@ -670,6 +676,7 @@ def main() -> None:
     parser.add_argument("--move-ref-height", type=float, default=0.0)
     parser.add_argument("--combat-ref-height", type=float, default=0.0)
     parser.add_argument("--tol", type=float, default=105.0)
+    parser.add_argument("--cut-white-pockets", action="store_true", help="Also cut enclosed pure-white gaps (use only on closed VFX rings, not white-coat characters).")
     args = parser.parse_args()
 
     if args.vfx_black_sheet:
@@ -688,7 +695,7 @@ def main() -> None:
         return
 
     if args.single_sheet:
-        cells = extract_grid_cells(args.single_sheet, 4, 4, args.tol)
+        cells = extract_grid_cells(args.single_sheet, 4, 4, args.tol, cut_white_pockets=args.cut_white_pockets)
         core_heights = sorted(measure_cell_core_height(c) for c in cells)
         if args.ref_height > 0:
             ref_h = args.ref_height

@@ -83,13 +83,46 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     expect(state.fighters[1].sp).toBe(2);
 
     let sawProjectile = false;
-    for (let i = 0; i < 55; i++) {
+    for (let i = 0; i < 60; i++) {
       stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
       if (state.projectiles.length > 0) sawProjectile = true;
     }
 
     expect(sawProjectile).toBe(true);
     expect(state.fighters[0].hp).toBeLessThan(initialHp);
+  });
+
+  it('chains Dan Heng 3-hit spear combo light_1 -> light_2 -> light_3 (Spin Pierce)', () => {
+    const state = createInitialGameState(DANHENG_DEF, FIREFLY_DEF, { skipIntro: true });
+    state.fighters[0].x = toFixed(430);
+    state.fighters[1].x = toFixed(484);
+
+    stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('light_1');
+
+    for (let i = 0; i < 14; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[0].moveHasConnected) break;
+    }
+    expect(state.fighters[0].moveHasConnected).toBe(true);
+    while (state.hitstopFrames > 0) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+
+    stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('light_2');
+
+    for (let i = 0; i < 16; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[0].moveHasConnected) break;
+    }
+    expect(state.fighters[0].moveHasConnected).toBe(true);
+    while (state.hitstopFrames > 0) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+
+    stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('light_3');
   });
 
   it('supports Guarding and triggers Weakness Break when Toughness hits 0', () => {
