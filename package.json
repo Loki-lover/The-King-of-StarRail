@@ -1,0 +1,20 @@
+{
+  "name": "the-king-of-starrail",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A lightweight 2D pixel chibi Honkai: Star Rail fighting game built with TypeScript, Vite, and HTML5 Canvas, featuring a deterministic rollback-ready simulation engine.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  }
+}

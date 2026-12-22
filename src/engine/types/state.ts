@@ -1,0 +1,168 @@
+import type { Fixed } from '../math/fixed';
+import type { ElementType, FighterActionId, MoveId } from './fighter';
+import type { FrameInput } from './input';
+
+export type PlayerIndex = 0 | 1;
+
+export type MatchPhase = 'intro' | 'fighting' | 'round_over' | 'match_over';
+
+export interface FighterState {
+  playerIndex: PlayerIndex;
+  fighterId: string;
+  x: Fixed;
+  y: Fixed;
+  vx: Fixed;
+  vy: Fixed;
+  facing: 1 | -1;
+
+  hp: number;
+  maxHp: number;
+  toughness: number;
+  maxToughness: number;
+  toughnessRegenCooldown: number;
+  /** Skill Points (战技点): 0..5 */
+  sp: number;
+  maxSp: number;
+  /** Ultimate Energy (终结技能量): 0..100 */
+  energy: number;
+  maxEnergy: number;
+
+  action: FighterActionId;
+  actionFrame: number;
+  currentMove: MoveId | null;
+  moveHasConnected: boolean;
+  stunFrames: number;
+  invincibleFrames: number;
+  /** Remaining frames of Enhanced/Install state (e.g., Firefly Complete Combustion). */
+  enhancedFrames: number;
+
+  /** Combo counter representing hits currently taken by this fighter. */
+  comboCount: number;
+  comboDamage: number;
+  /** Recent 16 frames of sanitized inputs, index 0 = oldest, last = most recent. */
+  inputHistory: FrameInput[];
+  bufferedMove: MoveId | null;
+  bufferedMoveTimer: number;
+
+  roundsWon: number;
+  lastFrameAdvantage: number;
+}
+
+export interface ProjectileState {
+  id: number;
+  owner: PlayerIndex;
+  x: Fixed;
+  y: Fixed;
+  vx: Fixed;
+  vy: Fixed;
+  width: Fixed;
+  height: Fixed;
+  facing: 1 | -1;
+  lifetime: number;
+  damage: number;
+  chipDamage: number;
+  toughnessDamage: number;
+  guardToughnessDamage: number;
+  hitstun: number;
+  blockstun: number;
+  hitstop: number;
+  knockbackX: Fixed;
+  knockbackY: Fixed;
+  hitsRemaining: number;
+  hitCooldown: number;
+  element: ElementType;
+  visualKind: 'wind_blade' | 'fire_wave' | 'energy_orb';
+  color: string;
+}
+
+export interface GameState {
+  frame: number;
+  rngState: number;
+  phase: MatchPhase;
+  phaseTimer: number;
+  roundNumber: number;
+  roundTimerFrames: number;
+  hitstopFrames: number;
+  superFlashFrames: number;
+  superFlashOwner: PlayerIndex | -1;
+  superFlashMoveName: string;
+  trainingMode: boolean;
+  winner: PlayerIndex | -1;
+  nextProjectileId: number;
+  fighters: [FighterState, FighterState];
+  projectiles: ProjectileState[];
+}
+
+export type SimEvent =
+  | {
+      type: 'attack_start';
+      player: PlayerIndex;
+      moveId: MoveId;
+      sfx: 'light' | 'heavy' | 'skill' | 'ultimate';
+      x: Fixed;
+      y: Fixed;
+      facing: 1 | -1;
+      enhanced: boolean;
+    }
+  | {
+      type: 'hit';
+      attacker: PlayerIndex;
+      defender: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+      damage: number;
+      heavy: boolean;
+      combo: number;
+      blocked: boolean;
+      element: ElementType;
+    }
+  | {
+      type: 'weakness_break';
+      attacker: PlayerIndex;
+      defender: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+      bonusDamage: number;
+      element: ElementType;
+    }
+  | {
+      type: 'super_flash';
+      player: PlayerIndex;
+      fighterId: string;
+      moveName: string;
+      isInstall: boolean;
+    }
+  | {
+      type: 'sp_gain';
+      player: PlayerIndex;
+      sp: number;
+    }
+  | {
+      type: 'dash';
+      player: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+      forward: boolean;
+    }
+  | {
+      type: 'jump';
+      player: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+    }
+  | {
+      type: 'land';
+      player: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+    }
+  | {
+      type: 'ko';
+      winner: PlayerIndex | -1;
+      x: Fixed;
+      y: Fixed;
+    }
+  | {
+      type: 'round_start';
+      round: number;
+    };

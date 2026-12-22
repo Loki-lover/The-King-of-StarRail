@@ -1,0 +1,172 @@
+import type { Fixed } from '../math/fixed';
+
+export type ElementType =
+  | 'fire'
+  | 'wind'
+  | 'physical'
+  | 'ice'
+  | 'lightning'
+  | 'quantum'
+  | 'imaginary';
+
+export type PathType =
+  | 'destruction'
+  | 'hunt'
+  | 'erudition'
+  | 'harmony'
+  | 'nihility'
+  | 'preservation'
+  | 'abundance';
+
+export type FighterActionId =
+  | 'idle'
+  | 'walk_f'
+  | 'walk_b'
+  | 'crouch'
+  | 'dash_f'
+  | 'dash_b'
+  | 'jump_squat'
+  | 'airborne'
+  | 'guard'
+  | 'hitstun'
+  | 'blockstun'
+  | 'weakness_broken'
+  | 'knockdown'
+  | 'wakeup'
+  | 'ko'
+  | 'victory'
+  | 'attack';
+
+export type MoveId =
+  | 'light_1'
+  | 'light_2'
+  | 'heavy'
+  | 'air_attack'
+  | 'skill'
+  | 'ultimate';
+
+/**
+ * Box offset relative to fighter pivot (x = horizontal center, y = feet on ground).
+ * offsetX is forward-positive and automatically mirrored when facing === -1.
+ */
+export interface BoxDef {
+  offsetX: Fixed;
+  offsetY: Fixed;
+  width: Fixed;
+  height: Fixed;
+}
+
+export interface HitboxWindow {
+  /** Inclusive 1-based frame inside move */
+  startFrame: number;
+  /** Inclusive 1-based frame inside move */
+  endFrame: number;
+  box: BoxDef;
+}
+
+export interface ProjectileSpawnDef {
+  spawnFrame: number;
+  offsetX: Fixed;
+  offsetY: Fixed;
+  width: Fixed;
+  height: Fixed;
+  vx: Fixed;
+  vy: Fixed;
+  lifetime: number;
+  damage: number;
+  chipDamage: number;
+  toughnessDamage: number;
+  guardToughnessDamage: number;
+  hitstun: number;
+  blockstun: number;
+  hitstop: number;
+  knockbackX: Fixed;
+  knockbackY: Fixed;
+  visualKind: 'wind_blade' | 'fire_wave' | 'energy_orb';
+  color: string;
+  hitsMax: number;
+}
+
+export interface MoveImpulse {
+  frame: number;
+  vx: Fixed;
+  vy: Fixed;
+}
+
+export interface MoveDef {
+  id: MoveId;
+  name: string;
+  animKey: string;
+  groundOnly?: boolean;
+  airOnly?: boolean;
+  totalFrames: number;
+  hitboxes: HitboxWindow[];
+  damage: number;
+  chipDamage: number;
+  toughnessDamage: number;
+  guardToughnessDamage: number;
+  hitstun: number;
+  blockstun: number;
+  hitstop: number;
+  knockbackX: Fixed;
+  knockbackY: Fixed;
+  causesKnockdown?: boolean;
+  spCost: number;
+  spGainOnConnect: number;
+  energyCost: number;
+  energyGainOnHit: number;
+  energyGainOnBlock: number;
+  cancelWindowStart?: number;
+  cancelInto?: MoveId[];
+  impulses?: MoveImpulse[];
+  invincibleRange?: [number, number];
+  superFlashFrames?: number;
+  /** If > 0, activates fighter's Enhanced/Install form (e.g. Firefly Complete Combustion SAM). */
+  enhancedInstallFrames?: number;
+  /** Bonus % damage applied when fighter is in Enhanced/Install form. */
+  enhancedDamageBonusPct?: number;
+  /** Bonus toughness damage applied when fighter is in Enhanced/Install form. */
+  enhancedToughnessBonus?: number;
+  projectile?: ProjectileSpawnDef;
+  sfx: 'light' | 'heavy' | 'skill' | 'ultimate';
+  /** Allow landing to cancel airborne attacks (typical fighting game air normal behavior). */
+  cancelOnLand?: boolean;
+}
+
+export interface FighterPalette {
+  primary: string;
+  secondary: string;
+  accent: string;
+  hair: string;
+  skin: string;
+  weaponGlow: string;
+  enhancedGlow: string;
+  uiColor: string;
+}
+
+export interface FighterDef {
+  id: string;
+  name: string;
+  englishName: string;
+  title: string;
+  element: ElementType;
+  path: PathType;
+  maxHp: number;
+  maxToughness: number;
+  walkSpeedF: Fixed;
+  walkSpeedB: Fixed;
+  dashSpeedF: Fixed;
+  dashSpeedB: Fixed;
+  dashDuration: number;
+  jumpVelocityY: Fixed;
+  jumpVelocityX: Fixed;
+  gravity: Fixed;
+  pushbox: BoxDef;
+  standingHurtbox: BoxDef;
+  crouchingHurtbox: BoxDef;
+  airHurtbox: BoxDef;
+  ultimateTitle: string;
+  enhancedFormName?: string;
+  palette: FighterPalette;
+  moves: Record<MoveId, MoveDef>;
+}
