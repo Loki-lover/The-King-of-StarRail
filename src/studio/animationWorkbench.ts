@@ -1,17 +1,24 @@
+import { ANIM_FPS, SIM_FPS, TICKS_PER_ANIM_FRAME } from '@engine/core/constants';
 import { fromFixed } from '@engine/math/fixed';
 import type { MoveDef } from '@engine/types/fighter';
 import { FIGHTER_LIST, getFighterDef } from '@game/data/roster';
-import type { SpriteFrameRect, SpriteRegistry } from '@render/spriteRegistry';
+import {
+  resolveFrameTicks,
+  type SpriteFrameRect,
+  type SpriteRegistry,
+} from '@render/spriteRegistry';
 
 interface EditableFrame {
   rect: SpriteFrameRect;
-  ticks: number;
+  /** Duration in pure 12 FPS beats (1 beat = 1/12s = 5 simulation ticks @ 60 Hz). */
+  hold: number;
   enabled: boolean;
   note: string;
 }
 
 interface PersistedDraftsPayload {
-  version: 1;
+  version: 2;
+  animFps: 12;
   liveSync: boolean;
   drafts: Record<string, EditableFrame[]>;
 }
@@ -31,7 +38,7 @@ interface ClipMeta {
 type AtlasClickMode = 'replace' | 'insert_after' | 'append';
 type BgMode = 'dark' | 'checker' | 'stage' | 'light';
 
-const STORAGE_KEY = 'kosr.workbench.drafts.v1';
+const STORAGE_KEY = 'kosr.workbench.drafts.v2_12fps';
 const REOPEN_KEY = 'kosr.studioReopen.v1';
 const CELL = 200;
 
@@ -79,27 +86,31 @@ const SHEET_LABELS: Record<string, string> = {
   s08: 's08 终结技/光环',
 };
 
-const SPEED_PRESETS = [0.1, 0.25, 0.5, 1.0, 1.5, 2.0] as const;
+const SPEED_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0] as const;
 const QUICK_NOTE_TAGS = ['需重绘', '动作不连贯', '比例偏大', '位置偏了', '建议删掉', '需加快', '需放慢'] as const;
 
 function cloneFrames(frames: EditableFrame[]): EditableFrame[] {
   return frames.map((f) => ({
     rect: { ...f.rect },
-    ticks: f.ticks,
+    hold: f.hold,
     enabled: f.enabled,
     note: f.note,
   }));
 }
 
+function frameToHoldBeats(rect: SpriteFrameRect, clipTicksPerFrame: number): number {
+  if (rect.hold !== undefined) return Math.max(1, Math.round(rect.hold));
+  const ticks = resolveFrameTicks(rect, clipTicksPerFrame);
+  return Math.max(1, Math.round(ticks / TICKS_PER_ANIM_FRAME));
+}
+
 /**
- * Interactive Sprite Keyframe Debug Workbench (`动作关键帧调试工作台`).
+ * Pure 12 FPS Interactive Keyframe Debug Workbench (`动作关键帧调试工作台 · 12 FPS 标准`).
  *
- * Capabilities:
- * - Free add / insert / duplicate / delete / reorder / replace keyframes across all 128 frames
- * - Live real-time apply directly into SpriteRegistry (changes immediately take effect in gameplay)
- * - Automatic `localStorage` persistence across refreshes
- * - One-click write back into `src/render/spriteManifests.ts` via Vite dev middleware
- * - Frame-accurate 0.05x-3.0x speed preview, onion skin, ruler guides, hitbox sync, and feedback export
+ * - Native 12 FPS beat grid (`1 拍 = 1/12 秒 = 5 逻辑 Tick @ 60 Hz`)
+ * - Free add / insert / duplicate / delete / reorder / replace keyframes across all 128 cells
+ * - Live real-time apply directly into SpriteRegistry + `localStorage` persistence
+ * - One-click atomic write back into `src/render/spriteManifests.ts` via Vite dev middleware
  */
 export class AnimationWorkbench {
   private readonly root: HTMLElement;
@@ -119,10 +130,10 @@ export class AnimationWorkbench {
   private statusTimer: number | null = null;
   private savingSource = false;
 
-  // Playback state
+  // Playback state (cursor in 60 Hz sim ticks; 1.0x advances 12 keyframes/sec = 60 ticks/sec)
   private playing = true;
   private loopPlayback = true;
-  private speed = 0.5;
+  private speed = 1.0;
   private tickPos = 0;
   private selectedFrameIdx = 0;
 
@@ -152,16 +163,12 @@ export class AnimationWorkbench {
     this.onClose = onClose;
   }
 
-  /**
-   * Load persisted localStorage workbench edits on app boot and apply them to SpriteRegistry
-   * so user tweaks survive page reloads and immediately play in live combat.
-   */
   hydrateFromStorage(): ReopenHint | null {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<PersistedDraftsPayload>;
-        if (parsed && parsed.version === 1 && parsed.drafts && typeof parsed.drafts === 'object') {
+        if (parsed && parsed.version === 2 && parsed.drafts && typeof parsed.drafts === 'object') {
           this.liveSync = parsed.liveSync !== false;
           for (const [k, list] of Object.entries(parsed.drafts)) {
             if (Array.isArray(list) && list.length > 0) {
@@ -293,11 +300,12 @@ export class AnimationWorkbench {
       .map((f, idx) => ({ f, idx }))
       .filter((entry) => entry.f.enabled);
 
-    const totalTicks = activeEntries.reduce((sum, e) => sum + Math.max(1, e.f.ticks), 0);
+    const totalBeats = activeEntries.reduce((sum, e) => sum + Math.max(1, e.f.hold), 0);
+    const totalTicks = totalBeats * TICKS_PER_ANIM_FRAME;
 
     if (this.playing && totalTicks > 0) {
       const clampedDelta = Math.min(deltaMs, 64);
-      this.tickPos += (clampedDelta / (1000 / 60)) * this.speed;
+      this.tickPos += (clampedDelta / (1000 / SIM_FPS)) * this.speed;
       if (this.tickPos >= totalTicks) {
         if (this.loopPlayback) {
           this.tickPos %= totalTicks;
@@ -311,20 +319,18 @@ export class AnimationWorkbench {
 
     let curIdx = Math.min(this.selectedFrameIdx, Math.max(0, frames.length - 1));
     let prevIdx = -1;
-    let frameLocalTick = 0;
 
     if (activeEntries.length > 0 && totalTicks > 0) {
       const t = Math.min(totalTicks - 0.0001, Math.max(0, this.tickPos));
       let acc = 0;
       let activePos = 0;
       for (let i = 0; i < activeEntries.length; i++) {
-        const dur = Math.max(1, activeEntries[i]!.f.ticks);
-        if (t < acc + dur || i === activeEntries.length - 1) {
+        const durTicks = Math.max(1, activeEntries[i]!.f.hold) * TICKS_PER_ANIM_FRAME;
+        if (t < acc + durTicks || i === activeEntries.length - 1) {
           activePos = i;
-          frameLocalTick = Math.floor(t - acc);
           break;
         }
-        acc += dur;
+        acc += durTicks;
       }
       curIdx = activeEntries[activePos]!.idx;
       if (activeEntries.length > 1) {
@@ -336,7 +342,7 @@ export class AnimationWorkbench {
       }
     }
 
-    this.drawStage(frames, curIdx, prevIdx, Math.floor(this.tickPos), totalTicks, frameLocalTick);
+    this.drawStage(frames, curIdx, prevIdx, Math.floor(this.tickPos), totalBeats, totalTicks);
     this.syncTimelineHighlight(curIdx);
   }
 
@@ -374,7 +380,7 @@ export class AnimationWorkbench {
 
     const cloned: EditableFrame[] = origClip.frames.map((rect) => ({
       rect: { ...rect },
-      ticks: Math.max(1, rect.ticks ?? origClip.ticksPerFrame),
+      hold: frameToHoldBeats(rect, origClip.ticksPerFrame),
       enabled: true,
       note: '',
     }));
@@ -421,7 +427,8 @@ export class AnimationWorkbench {
         }
       }
       const payload: PersistedDraftsPayload = {
-        version: 1,
+        version: 2,
+        animFps: 12,
         liveSync: this.liveSync,
         drafts: obj,
       };
@@ -441,15 +448,20 @@ export class AnimationWorkbench {
     const effective = active.length > 0 ? active : frames;
     if (effective.length === 0) return;
 
-    const rects: SpriteFrameRect[] = effective.map((f) => ({
-      ...f.rect,
-      ticks: Math.max(1, f.ticks),
-    }));
-    const avgTicks = Math.max(
-      1,
-      Math.round(effective.reduce((s, f) => s + f.ticks, 0) / effective.length),
-    );
-    this.sprites.updateClipFrames(fighterId, clipKey, rects, avgTicks);
+    const rects: SpriteFrameRect[] = effective.map((f) => {
+      const next: SpriteFrameRect = {
+        x: f.rect.x,
+        y: f.rect.y,
+        w: f.rect.w,
+        h: f.rect.h,
+        ...(f.rect.sheetKey ? { sheetKey: f.rect.sheetKey } : {}),
+        ...(f.hold !== 1 ? { hold: Math.max(1, f.hold) } : {}),
+        anchorX: f.rect.anchorX ?? 100,
+        anchorY: f.rect.anchorY ?? 192,
+      };
+      return next;
+    });
+    this.sprites.updateClipFrames(fighterId, clipKey, rects, TICKS_PER_ANIM_FRAME);
   }
 
   private applyAllDraftsToRegistry(): void {
@@ -481,11 +493,12 @@ export class AnimationWorkbench {
     const dirtyCount = this.countModifiedClips();
     const saveBtn = this.root.querySelector<HTMLButtonElement>('#wb-btn-save-source');
     if (saveBtn && !this.savingSource) {
-      saveBtn.textContent =
-        dirtyCount > 0 ? `💾 保存到源码 (${dirtyCount})` : '💾 保存到源码';
+      saveBtn.textContent = dirtyCount > 0 ? `💾 保存到源码 (${dirtyCount})` : '💾 保存到源码';
       saveBtn.classList.toggle('accent', dirtyCount > 0);
     }
-    const curBtn = this.root.querySelector<HTMLButtonElement>(`.wb-clip-btn[data-clip="${this.clipKey}"] .wb-clip-meta`);
+    const curBtn = this.root.querySelector<HTMLButtonElement>(
+      `.wb-clip-btn[data-clip="${this.clipKey}"] .wb-clip-meta`,
+    );
     if (curBtn) {
       const df = this.getDraftFrames(this.fighterId, this.clipKey);
       const hasEdit = this.hasUnsavedEdits(this.fighterId, this.clipKey);
@@ -529,7 +542,7 @@ export class AnimationWorkbench {
     this.pushUndoSnapshot();
     const copy: EditableFrame = {
       rect: { ...src.rect },
-      ticks: src.ticks,
+      hold: src.hold,
       enabled: true,
       note: '',
     };
@@ -560,14 +573,14 @@ export class AnimationWorkbench {
     this.pushUndoSnapshot();
 
     const mode: AtlasClickMode = forceAppend ? 'append' : this.atlasClickMode;
-    const defaultTicks = frames[this.selectedFrameIdx]?.ticks ?? 3;
+    const defaultHold = 1;
 
     if (mode === 'append' || frames.length === 0) {
-      frames.push({ rect: { ...rect }, ticks: defaultTicks, enabled: true, note: '' });
+      frames.push({ rect: { ...rect }, hold: defaultHold, enabled: true, note: '' });
       this.selectedFrameIdx = frames.length - 1;
     } else if (mode === 'insert_after') {
       const insertAt = Math.min(frames.length, this.selectedFrameIdx + 1);
-      frames.splice(insertAt, 0, { rect: { ...rect }, ticks: defaultTicks, enabled: true, note: '' });
+      frames.splice(insertAt, 0, { rect: { ...rect }, hold: defaultHold, enabled: true, note: '' });
       this.selectedFrameIdx = insertAt;
     } else {
       frames[this.selectedFrameIdx]!.rect = { ...rect };
@@ -584,7 +597,6 @@ export class AnimationWorkbench {
     const saveBtn = this.root.querySelector<HTMLButtonElement>('#wb-btn-save-source');
     if (saveBtn) saveBtn.textContent = '⏳ 写入源码中...';
 
-    // Always ensure live registry has all current edits first
     this.applyAllDraftsToRegistry();
 
     const manifestsPayload = FIGHTER_LIST.map((fighter) => {
@@ -600,7 +612,7 @@ export class AnimationWorkbench {
             col: number;
             row: number;
             sheetKey?: string;
-            ticks: number;
+            hold?: number;
             anchorX?: number;
             anchorY?: number;
           }>;
@@ -614,7 +626,7 @@ export class AnimationWorkbench {
           ? draft
           : liveClip.frames.map((r) => ({
               rect: r,
-              ticks: Math.max(1, r.ticks ?? liveClip.ticksPerFrame),
+              hold: frameToHoldBeats(r, liveClip.ticksPerFrame),
               enabled: true,
               note: '',
             }));
@@ -622,13 +634,13 @@ export class AnimationWorkbench {
         const finalFrames = active.length > 0 ? active : rawFrames;
 
         clipsOut[ck] = {
-          ticksPerFrame: Math.max(1, liveClip.ticksPerFrame),
+          ticksPerFrame: TICKS_PER_ANIM_FRAME,
           loop: liveClip.loop,
           frames: finalFrames.map((f) => ({
             col: Math.round(f.rect.x / CELL),
             row: Math.round(f.rect.y / CELL),
             ...(f.rect.sheetKey && f.rect.sheetKey !== 'default' ? { sheetKey: f.rect.sheetKey } : {}),
-            ticks: Math.max(1, Math.round(f.ticks)),
+            ...(f.hold !== 1 ? { hold: Math.max(1, Math.round(f.hold)) } : {}),
             anchorX: f.rect.anchorX ?? 100,
             anchorY: f.rect.anchorY ?? 192,
           })),
@@ -646,16 +658,15 @@ export class AnimationWorkbench {
     });
 
     try {
-      // Prepare seamless reopen if Vite reloads on src/render/spriteManifests.ts write
       const reopenHint: ReopenHint = {
         fighterId: this.fighterId,
         clipKey: this.clipKey,
-        banner: '✓ 已成功写入项目源码 src/render/spriteManifests.ts！',
+        banner: '✓ 已按 12 FPS 标准写入项目源码 src/render/spriteManifests.ts！',
       };
       try {
         sessionStorage.setItem(REOPEN_KEY, JSON.stringify(reopenHint));
       } catch {
-        // Ignore sessionStorage restrictions
+        // Ignore
       }
 
       const res = await fetch('/__studio/save-manifests', {
@@ -674,10 +685,9 @@ export class AnimationWorkbench {
         throw new Error(json?.error ?? `HTTP ${res.status}`);
       }
 
-      // Disk is now source of truth -> clear cached localStorage overrides
       localStorage.removeItem(STORAGE_KEY);
       this.drafts.clear();
-      this.setBanner('✓ 已成功写入项目源码 src/render/spriteManifests.ts！', 'ok', 4200);
+      this.setBanner('✓ 已按 12 FPS 标准写入项目源码 src/render/spriteManifests.ts！', 'ok', 4200);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.setBanner(
@@ -726,11 +736,11 @@ export class AnimationWorkbench {
     this.selectedFrameIdx = frameIdx;
     if (pause) this.playing = false;
 
-    let acc = 0;
+    let accTicks = 0;
     for (let i = 0; i < frameIdx; i++) {
-      if (frames[i]!.enabled) acc += Math.max(1, frames[i]!.ticks);
+      if (frames[i]!.enabled) accTicks += Math.max(1, frames[i]!.hold) * TICKS_PER_ANIM_FRAME;
     }
-    this.tickPos = acc + 0.01;
+    this.tickPos = accTicks + 0.01;
     this.lastHighlightedIdx = -1;
     this.updateTransportButtons();
     this.frameCards.forEach((c, i) => c.classList.toggle('selected', i === frameIdx));
@@ -762,8 +772,8 @@ export class AnimationWorkbench {
     curIdx: number,
     prevIdx: number,
     curTick: number,
+    totalBeats: number,
     totalTicks: number,
-    frameLocalTick: number,
   ): void {
     const ctx = this.stageCtx;
     const canvas = this.stageCanvas;
@@ -925,29 +935,32 @@ export class AnimationWorkbench {
     if (this.readoutEl) {
       const curFrame = frames[curIdx];
       const tag = curFrame ? this.formatCellTag(curFrame.rect) : '-';
-      const dur = curFrame ? curFrame.ticks : 0;
-      const moveTotal = move ? ` / 招式总长 ${move.totalFrames}f` : '';
+      const holdBeats = curFrame ? curFrame.hold : 1;
+      const effFps = (ANIM_FPS * this.speed).toFixed(1);
+      const moveBudget = move ? ` / 招式预算 ${move.totalFrames / TICKS_PER_ANIM_FRAME}拍` : '';
       this.readoutEl.textContent =
-        `帧 #${curIdx + 1}/${frames.length} [${tag}] · 停留 ${frameLocalTick + 1}/${dur}f · 总 Tick ${curTick + 1}/${totalTicks}${moveTotal} · 速度 ${this.speed.toFixed(2)}×`;
+        `12 FPS 帧 #${curIdx + 1}/${frames.length} [${tag}] · 停留 ${holdBeats}拍 (${holdBeats * TICKS_PER_ANIM_FRAME}t) · 总长 ${totalBeats}拍 (${totalTicks}t${moveBudget}) · 速度 ${this.speed.toFixed(2)}× (${effFps} FPS)`;
     }
 
     if (this.phaseBadgeEl) {
       if (move) {
         const simFrame = curTick + 1;
+        const beat = Math.floor(curTick / TICKS_PER_ANIM_FRAME) + 1;
+        const totalMoveBeats = Math.round(move.totalFrames / TICKS_PER_ANIM_FRAME);
         const firstHit = move.hitboxes[0];
         const inActive = move.hitboxes.some((h) => simFrame >= h.startFrame && simFrame <= h.endFrame);
         if (inActive) {
-          this.phaseBadgeEl.textContent = `● 判定帧 ACTIVE (f${simFrame})`;
+          this.phaseBadgeEl.textContent = `● 判定帧 ACTIVE (第 ${beat}/${totalMoveBeats} 拍 · t${simFrame})`;
           this.phaseBadgeEl.className = 'wb-phase-badge active';
         } else if (firstHit && simFrame < firstHit.startFrame) {
-          this.phaseBadgeEl.textContent = `○ 前摇 STARTUP (f${simFrame}/${firstHit.startFrame - 1})`;
+          this.phaseBadgeEl.textContent = `○ 前摇 STARTUP (第 ${beat}/${totalMoveBeats} 拍 · t${simFrame})`;
           this.phaseBadgeEl.className = 'wb-phase-badge startup';
         } else {
-          this.phaseBadgeEl.textContent = `◌ 收招 RECOVERY (f${simFrame}/${move.totalFrames})`;
+          this.phaseBadgeEl.textContent = `◌ 收招 RECOVERY (第 ${beat}/${totalMoveBeats} 拍 · t${simFrame})`;
           this.phaseBadgeEl.className = 'wb-phase-badge recovery';
         }
       } else {
-        this.phaseBadgeEl.textContent = `循环状态 · ${this.clipKey}`;
+        this.phaseBadgeEl.textContent = `12 FPS 循环 · ${this.clipKey}`;
         this.phaseBadgeEl.className = 'wb-phase-badge neutral';
       }
     }
@@ -981,7 +994,7 @@ export class AnimationWorkbench {
       const f = draft[i]!;
       const o = orig.frames[i]!;
       if (!f.enabled || f.note.trim()) return true;
-      if (f.ticks !== Math.max(1, o.ticks ?? orig.ticksPerFrame)) return true;
+      if (f.hold !== frameToHoldBeats(o, orig.ticksPerFrame)) return true;
       if (this.formatCellTag(f.rect) !== this.formatCellTag(o)) return true;
     }
     return false;
@@ -989,7 +1002,7 @@ export class AnimationWorkbench {
 
   private buildFeedbackReport(): string {
     const lines: string[] = [];
-    lines.push('【动作关键帧调试反馈】');
+    lines.push('【12 FPS 动作关键帧调试反馈】（1 拍 = 1/12 秒 = 5 逻辑 Tick）');
     let changeCount = 0;
 
     for (const fighter of FIGHTER_LIST) {
@@ -1002,29 +1015,29 @@ export class AnimationWorkbench {
 
         if (!this.hasUnsavedEdits(fighter.id, meta.key)) continue;
 
-        const seqText = draft
-          .filter((f) => f.enabled)
-          .map((f) => `${this.formatCellTag(f.rect)}:${f.ticks}f`)
+        const enabledFrames = draft.filter((f) => f.enabled);
+        const seqText = enabledFrames
+          .map((f) => `${this.formatCellTag(f.rect)}${f.hold > 1 ? `×${f.hold}拍` : ''}`)
           .join(' -> ');
 
-        const clipIssues: string[] = [`  序列 (${draft.filter((f) => f.enabled).length}f): ${seqText}`];
+        const clipIssues: string[] = [`  序列 (${enabledFrames.length} 关键帧): ${seqText}`];
         draft.forEach((frame, idx) => {
           const orig = origClip.frames[idx];
           const tag = this.formatCellTag(frame.rect);
-          const origTicks = orig ? Math.max(1, orig.ticks ?? origClip.ticksPerFrame) : frame.ticks;
+          const origHold = orig ? frameToHoldBeats(orig, origClip.ticksPerFrame) : frame.hold;
           const origTag = orig ? this.formatCellTag(orig) : null;
           const parts: string[] = [];
           if (!frame.enabled) parts.push('跳过/建议删除');
           if (!origTag) parts.push('新增帧');
           else if (origTag !== tag) parts.push(`替换为 ${tag} (原 ${origTag})`);
-          if (origTag && frame.ticks !== origTicks) parts.push(`时长 ${origTicks}f -> ${frame.ticks}f`);
+          if (origTag && frame.hold !== origHold) parts.push(`停留 ${origHold}拍 -> ${frame.hold}拍`);
           if (frame.note.trim()) parts.push(`备注: ${frame.note.trim()}`);
           if (parts.length > 0) {
             clipIssues.push(`  - 第 #${idx + 1} 帧 [${tag}]: ${parts.join('；')}`);
           }
         });
         if (draft.length < origClip.frames.length) {
-          clipIssues.push(`  - 帧数从 ${origClip.frames.length} 精简至 ${draft.length}`);
+          clipIssues.push(`  - 关键帧数从 ${origClip.frames.length} 调整至 ${draft.length}`);
         }
 
         fighterNotes.push(`▸ ${meta.label} (${meta.key}):\n${clipIssues.join('\n')}`);
@@ -1042,7 +1055,7 @@ export class AnimationWorkbench {
       const cur = frames[this.selectedFrameIdx];
       const fName = getFighterDef(this.fighterId).name;
       lines.push(
-        `\n当前定位：${fName} · ${this.clipKey} · 第 #${this.selectedFrameIdx + 1} 帧 [${cur ? this.formatCellTag(cur.rect) : '-'}] (停留 ${cur?.ticks ?? 0}f)`,
+        `\n当前定位：${fName} · ${this.clipKey} · 第 #${this.selectedFrameIdx + 1} 帧 [${cur ? this.formatCellTag(cur.rect) : '-'}] (${cur?.hold ?? 1}拍)`,
       );
     }
 
@@ -1079,7 +1092,7 @@ export class AnimationWorkbench {
     const speedPresetHtml = SPEED_PRESETS.map(
       (s) => `
         <button class="wb-mini-btn ${Math.abs(this.speed - s) < 0.01 ? 'active' : ''}" data-speed="${s}">
-          ${s}×
+          ${s}× (${Math.round(ANIM_FPS * s)}fps)
         </button>`,
     ).join('');
 
@@ -1107,7 +1120,7 @@ export class AnimationWorkbench {
         <div class="wb-shell">
           <div class="wb-topbar">
             <div class="wb-title-group">
-              <span class="wb-badge">KEYFRAME STUDIO</span>
+              <span class="wb-badge">KEYFRAME STUDIO · 12 FPS</span>
               <h2>动作关键帧调试工作台</h2>
               <span class="wb-hint"><kbd>Space</kbd> 播放 · <kbd>←</kbd><kbd>→</kbd> 步进 · <kbd>Del</kbd> 删帧 · <kbd>Ctrl+Z</kbd> 撤销 · <kbd>Ctrl+S</kbd> 写源码</span>
             </div>
@@ -1118,7 +1131,7 @@ export class AnimationWorkbench {
               <button class="tool-btn" id="wb-btn-undo" title="撤销上一步关键帧编辑 (Ctrl+Z)">⟲ 撤销</button>
               <button class="tool-btn" id="wb-btn-reset-clip" title="还原当前动作到磁盘源码版本">↺ 还原当前</button>
               <button class="tool-btn gold-outline" id="wb-btn-copy-feedback">📋 复制反馈</button>
-              <button class="tool-btn ${dirtyCount > 0 ? 'accent' : 'gold-outline'}" id="wb-btn-save-source" title="直接写入项目源码 src/render/spriteManifests.ts (Ctrl+S)">
+              <button class="tool-btn ${dirtyCount > 0 ? 'accent' : 'gold-outline'}" id="wb-btn-save-source" title="直接按 12 FPS 标准写入 src/render/spriteManifests.ts (Ctrl+S)">
                 ${dirtyCount > 0 ? `💾 保存到源码 (${dirtyCount})` : '💾 保存到源码'}
               </button>
               <button class="tool-btn" id="wb-btn-close">✕ 返回对战 (ESC)</button>
@@ -1189,17 +1202,17 @@ export class AnimationWorkbench {
                   </button>
                 </div>
                 <div class="wb-speed-controls">
-                  <span class="wb-group-lbl">播放速度</span>
+                  <span class="wb-group-lbl">播放速率</span>
                   ${speedPresetHtml}
-                  <input id="wb-speed-slider" type="range" min="0.05" max="3" step="0.05" value="${this.speed}" />
-                  <span id="wb-speed-val" class="wb-speed-val">${this.speed.toFixed(2)}×</span>
+                  <input id="wb-speed-slider" type="range" min="0.1" max="2.5" step="0.05" value="${this.speed}" />
+                  <span id="wb-speed-val" class="wb-speed-val">${(ANIM_FPS * this.speed).toFixed(1)} FPS</span>
                 </div>
               </div>
 
               <!-- Bottom Interactive Keyframe Filmstrip -->
               <div class="wb-filmstrip-section">
                 <div class="wb-filmstrip-header">
-                  <span>✦ 关键帧时间轴（自由增删、左右调序、复制、跳过与调停留帧数）</span>
+                  <span>✦ 12 FPS 关键帧时间轴（每 1 拍 = 1/12 秒 = 5 逻辑 Tick，支持自由增删、调序与拍数微调）</span>
                   <div class="wb-filmstrip-tools">
                     <span id="wb-selected-inspector" class="wb-inspector-inline"></span>
                     <button class="wb-mini-btn active" id="wb-btn-append-frame" title="复制当前帧追加到末尾">＋ 追加新帧</button>
@@ -1217,7 +1230,7 @@ export class AnimationWorkbench {
               </div>
 
               <div class="wb-panel-block wb-atlas-block">
-                <div class="wb-panel-title">✦ 全 128 帧图集库</div>
+                <div class="wb-panel-title">✦ 全图集素材库</div>
                 <div class="wb-atlas-mode-row">
                   <span class="wb-group-lbl">点击行为</span>
                   ${atlasModes
@@ -1264,7 +1277,7 @@ export class AnimationWorkbench {
       this.liveSync = !this.liveSync;
       if (this.liveSync) {
         this.applyAllDraftsToRegistry();
-        this.setBanner('已开启实时应用：关闭工作台后对战将直接使用你调整后的关键帧', 'ok', 2800);
+        this.setBanner('已开启实时应用：关闭工作台后对战将直接使用你调整后的 12 FPS 关键帧', 'ok', 2800);
       } else {
         for (const f of FIGHTER_LIST) this.sprites.resetAllClips(f.id);
         this.setBanner('已关闭实时应用：对战恢复使用磁盘源码版本（工作台内草稿仍保留）', 'warn', 2800);
@@ -1277,7 +1290,7 @@ export class AnimationWorkbench {
       const report = this.buildFeedbackReport();
       try {
         await navigator.clipboard.writeText(report);
-        this.setBanner('✓ 调试反馈已复制到剪贴板，可直接粘贴发给我', 'ok', 2800);
+        this.setBanner('✓ 12 FPS 调试反馈已复制到剪贴板，可直接粘贴发给我', 'ok', 2800);
       } catch {
         window.prompt('复制以下调试反馈发给我即可：', report);
       }
@@ -1322,7 +1335,7 @@ export class AnimationWorkbench {
     const speedVal = this.root.querySelector<HTMLElement>('#wb-speed-val');
     speedSlider?.addEventListener('input', () => {
       this.speed = Number(speedSlider.value);
-      if (speedVal) speedVal.textContent = `${this.speed.toFixed(2)}×`;
+      if (speedVal) speedVal.textContent = `${(ANIM_FPS * this.speed).toFixed(1)} FPS`;
       this.root.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
         b.classList.toggle('active', Math.abs(Number(b.dataset.speed) - this.speed) < 0.01);
       });
@@ -1332,7 +1345,7 @@ export class AnimationWorkbench {
       btn.addEventListener('click', () => {
         this.speed = Number(btn.dataset.speed ?? 1);
         if (speedSlider) speedSlider.value = String(this.speed);
-        if (speedVal) speedVal.textContent = `${this.speed.toFixed(2)}×`;
+        if (speedVal) speedVal.textContent = `${(ANIM_FPS * this.speed).toFixed(1)} FPS`;
         this.root.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
@@ -1434,9 +1447,9 @@ export class AnimationWorkbench {
           <button class="wb-ord-right" ${idx === frames.length - 1 ? 'disabled' : ''} title="右移一位">▶</button>
         </div>
         <div class="wb-frame-ticks">
-          <button class="wb-tick-dec" title="减少停留帧数">-</button>
-          <span>${frame.ticks}f</span>
-          <button class="wb-tick-inc" title="增加停留帧数">+</button>
+          <button class="wb-tick-dec" title="减少 1 拍 (5 ticks)">-</button>
+          <span>${frame.hold}拍</span>
+          <button class="wb-tick-inc" title="增加 1 拍 (5 ticks)">+</button>
         </div>
       `;
 
@@ -1475,7 +1488,7 @@ export class AnimationWorkbench {
 
       card.querySelector('.wb-tick-dec')?.addEventListener('click', () => {
         this.pushUndoSnapshot();
-        frame.ticks = Math.max(1, frame.ticks - 1);
+        frame.hold = Math.max(1, frame.hold - 1);
         this.persistAndSyncClip(this.fighterId, this.clipKey);
         this.renderFilmstrip(frames);
         this.renderSelectedInspector();
@@ -1483,7 +1496,7 @@ export class AnimationWorkbench {
 
       card.querySelector('.wb-tick-inc')?.addEventListener('click', () => {
         this.pushUndoSnapshot();
-        frame.ticks = Math.min(60, frame.ticks + 1);
+        frame.hold = Math.min(24, frame.hold + 1);
         this.persistAndSyncClip(this.fighterId, this.clipKey);
         this.renderFilmstrip(frames);
         this.renderSelectedInspector();
@@ -1508,7 +1521,7 @@ export class AnimationWorkbench {
 
     const tag = this.formatCellTag(frame.rect);
     if (inline) {
-      inline.textContent = `选中：#${this.selectedFrameIdx + 1}/${frames.length} [${tag}] · ${frame.ticks}f`;
+      inline.textContent = `选中：#${this.selectedFrameIdx + 1}/${frames.length} [${tag}] · ${frame.hold}拍 (${frame.hold * TICKS_PER_ANIM_FRAME}t)`;
     }
 
     if (!noteBox) return;
@@ -1516,7 +1529,7 @@ export class AnimationWorkbench {
       <div class="wb-note-meta">
         <strong>第 #${this.selectedFrameIdx + 1} 帧</strong>
         <code>${tag}</code>
-        <span>停留 ${frame.ticks}f</span>
+        <span>${frame.hold}拍 (${frame.hold * TICKS_PER_ANIM_FRAME}t)</span>
       </div>
       <div class="wb-quick-tags">
         ${QUICK_NOTE_TAGS.map((t) => `<button class="wb-tag-pill" data-tag="${t}">+ ${t}</button>`).join('')}

@@ -1,7 +1,7 @@
 # The King of StarRail
 
-> 崩坏：星穹铁道（Honkai: Star Rail）主题 2D 像素 Q 版双人平台格斗网页游戏  
-> 基于 **TypeScript + Vite + HTML5 Canvas**，搭载 **确定性 60 FPS 跃层平台模拟引擎、GGPO 回滚网码、高精像素角色图集与星铁风格 UI**。
+> 崩坏：星穹铁道（Honkai: Star Rail）主题 2D 像素双人平台格斗网页游戏  
+> 基于 **TypeScript + Vite + HTML5 Canvas**，采用 **60 Hz 确定性跃层平台物理与回滚底层 + 纯净 12 FPS 手绘像素动画标准（1 动画帧 = 5 逻辑 Tick）**，内置 **12 FPS 动作关键帧调试工作台（F2 / `?studio=1`）**。
 
 ---
 

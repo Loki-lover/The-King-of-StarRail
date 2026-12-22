@@ -1,6 +1,8 @@
+import { TICKS_PER_ANIM_FRAME } from '@engine/core/constants';
+
 /**
- * Data-driven Multi-Sheet Sprite Registry supporting high-framerate (128+ frame)
- * pixel character animations split cleanly across modular 800x800 (4x4 @ 200px) PNG sheets.
+ * Data-driven Multi-Sheet Sprite Registry running on the Pure 12 FPS Animation Standard
+ * (`ANIM_FPS = 12`, `TICKS_PER_ANIM_FRAME = 5` sim ticks @ 60 Hz) across modular 200px PNG sheets.
  */
 export interface SpriteFrameRect {
   x: number;
@@ -12,15 +14,38 @@ export interface SpriteFrameRect {
   /** Foot anchor relative to frame top-left in source pixels. Defaults to bottom-center. */
   anchorX?: number;
   anchorY?: number;
-  /** Optional per-frame hold duration in 60 FPS ticks (overrides clip.ticksPerFrame). */
+  /**
+   * Hold duration in pure 12 FPS animation frames (default 1 = 5 sim ticks = 83.33ms).
+   * Preferred unit under the 12 FPS animation standard.
+   */
+  hold?: number;
+  /** Optional raw 60 Hz simulation ticks override (takes precedence over `hold` if set). */
   ticks?: number;
 }
 
 export interface SpriteClipDef {
   frames: SpriteFrameRect[];
-  /** Simulation frames (at 60 FPS) each sprite frame is held. */
+  /** Simulation ticks (at 60 Hz) per 1 animation frame (defaults to TICKS_PER_ANIM_FRAME = 5 -> 12 FPS). */
   ticksPerFrame: number;
   loop: boolean;
+}
+
+/** Resolve exact 60 Hz simulation ticks a keyframe holds for under the 12 FPS animation standard. */
+export function resolveFrameTicks(frame: SpriteFrameRect, clipTicksPerFrame = TICKS_PER_ANIM_FRAME): number {
+  if (frame.ticks !== undefined) {
+    return Math.max(1, Math.round(frame.ticks));
+  }
+  const base = Math.max(1, clipTicksPerFrame || TICKS_PER_ANIM_FRAME);
+  return Math.max(1, Math.round((frame.hold ?? 1) * base));
+}
+
+/** Compute total clip duration in 60 Hz simulation ticks. */
+export function computeClipTotalTicks(clip: SpriteClipDef): number {
+  let total = 0;
+  for (const f of clip.frames) {
+    total += resolveFrameTicks(f, clip.ticksPerFrame);
+  }
+  return total;
 }
 
 export interface CharacterSpriteManifest {
@@ -147,7 +172,7 @@ export class SpriteRegistry {
     const prev = record.manifest.clips[clipKey] ?? record.originalClips[clipKey];
     record.manifest.clips[clipKey] = {
       frames: frames.map((f) => ({ ...f })),
-      ticksPerFrame: Math.max(1, ticksPerFrame ?? prev?.ticksPerFrame ?? 4),
+      ticksPerFrame: Math.max(1, ticksPerFrame ?? prev?.ticksPerFrame ?? TICKS_PER_ANIM_FRAME),
       loop: loop ?? prev?.loop ?? false,
     };
   }
@@ -192,17 +217,17 @@ export class SpriteRegistry {
     const clip = record.manifest.clips[clipKey] ?? record.manifest.clips['idle'];
     if (!clip || clip.frames.length === 0) return null;
 
-    const defaultTicks = Math.max(1, clip.ticksPerFrame);
+    const defaultTicks = Math.max(1, clip.ticksPerFrame || TICKS_PER_ANIM_FRAME);
     let totalDuration = 0;
     for (const f of clip.frames) {
-      totalDuration += Math.max(1, f.ticks ?? defaultTicks);
+      totalDuration += resolveFrameTicks(f, defaultTicks);
     }
     const clampedTick = Math.max(0, actionFrame);
     const localTick = clip.loop ? clampedTick % totalDuration : Math.min(totalDuration - 1, clampedTick);
     let acc = 0;
     let rect = clip.frames[clip.frames.length - 1];
     for (const f of clip.frames) {
-      acc += Math.max(1, f.ticks ?? defaultTicks);
+      acc += resolveFrameTicks(f, defaultTicks);
       if (localTick < acc) {
         rect = f;
         break;

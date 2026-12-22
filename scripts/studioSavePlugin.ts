@@ -7,7 +7,8 @@ export interface SerializedFrame {
   col: number;
   row: number;
   sheetKey?: string;
-  ticks?: number;
+  /** Hold duration in pure 12 FPS animation beats (default 1 = 5 sim ticks @ 60 Hz). */
+  hold?: number;
   anchorX?: number;
   anchorY?: number;
 }
@@ -54,7 +55,7 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
       if (!clip || !Array.isArray(clip.frames) || clip.frames.length === 0) {
         throw new Error(`Clip ${m.fighterId}.${clipKey} must have at least 1 frame`);
       }
-      if (!isIntInRange(clip.ticksPerFrame, 1, 120)) {
+      if (!isIntInRange(clip.ticksPerFrame, 1, 60)) {
         throw new Error(`Invalid ticksPerFrame on ${m.fighterId}.${clipKey}`);
       }
       for (const f of clip.frames) {
@@ -66,8 +67,8 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
         if (!isIntInRange(f.col, 0, maxCol) || !isIntInRange(f.row, 0, 3)) {
           throw new Error(`Invalid cell (${f.col},${f.row}) on ${m.fighterId}.${clipKey}`);
         }
-        if (f.ticks !== undefined && !isIntInRange(f.ticks, 1, 120)) {
-          throw new Error(`Invalid frame ticks on ${m.fighterId}.${clipKey}`);
+        if (f.hold !== undefined && !isIntInRange(f.hold, 1, 30)) {
+          throw new Error(`Invalid frame hold on ${m.fighterId}.${clipKey}`);
         }
       }
     }
@@ -81,14 +82,15 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
 
   const formatCellCall = (f: SerializedFrame): string => {
     const sk = f.sheetKey && f.sheetKey !== 'default' ? `'${f.sheetKey}'` : 'undefined';
+    const hold = f.hold ?? 1;
     const ax = f.anchorX ?? 100;
     const ay = f.anchorY ?? 192;
     const hasCustomAnchor = ax !== 100 || ay !== 192;
     if (hasCustomAnchor) {
-      return `cell(${f.col}, ${f.row}, ${sk}, ${f.ticks ?? 'undefined'}, ${ax}, ${ay})`;
+      return `cell(${f.col}, ${f.row}, ${sk}, ${hold}, ${ax}, ${ay})`;
     }
-    if (f.ticks !== undefined) {
-      return `cell(${f.col}, ${f.row}, ${sk}, ${f.ticks})`;
+    if (hold !== 1) {
+      return `cell(${f.col}, ${f.row}, ${sk}, ${hold})`;
     }
     if (sk !== 'undefined') {
       return `cell(${f.col}, ${f.row}, ${sk})`;
@@ -104,12 +106,13 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
     const clipBlocks = Object.entries(m.clips)
       .map(([clipKey, clip]) => {
         const frameLines = clip.frames.map((f) => `        ${formatCellCall(f)},`).join('\n');
+        const tpfExpr = clip.ticksPerFrame === 5 ? 'F12' : String(clip.ticksPerFrame);
         return [
           `    ${clipKey}: {`,
           `      frames: [`,
           frameLines,
           `      ],`,
-          `      ticksPerFrame: ${clip.ticksPerFrame},`,
+          `      ticksPerFrame: ${tpfExpr},`,
           `      loop: ${clip.loop ? 'true' : 'false'},`,
           `    },`,
         ].join('\n');
@@ -139,24 +142,27 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
 
   const fireflyBlock = formatManifestConst(
     'FIREFLY_SPRITE_MANIFEST',
-    '流萤 (Firefly) — 128-Frame Proportion-Locked (3.5-Head, 84px Core Height) Multi-Sheet Pixel Atlas.',
+    '流萤 (Firefly) — Pure 12 FPS Animation Standard (1 keyframe = 5 logic ticks @ 60 Hz).',
     byId.get('firefly')!,
   );
   const danhengBlock = formatManifestConst(
     'DANHENG_SPRITE_MANIFEST',
-    '丹恒 (Dan Heng) — 128-Frame Proportion-Locked (4.2-Head Sleek, 86px Core Height) Multi-Sheet Pixel Atlas.',
+    '丹恒 (Dan Heng) — Pure 12 FPS Animation Standard (1 keyframe = 5 logic ticks @ 60 Hz).',
     byId.get('danheng')!,
   );
 
-  return `import type { CharacterSpriteManifest, SpriteFrameRect } from './spriteRegistry';
+  return `import { TICKS_PER_ANIM_FRAME } from '@engine/core/constants';
+import type { CharacterSpriteManifest, SpriteFrameRect } from './spriteRegistry';
 
 const CELL = 200;
+/** Pure 12 FPS Animation Standard: 1 animation keyframe = 5 simulation ticks @ 60 Hz. */
+const F12 = TICKS_PER_ANIM_FRAME;
 
 function cell(
   col: number,
   row: number,
   sheetKey?: string,
-  ticks?: number,
+  hold = 1,
   anchorX = 100,
   anchorY = 192,
 ): SpriteFrameRect {
@@ -166,7 +172,7 @@ function cell(
     w: CELL,
     h: CELL,
     ...(sheetKey ? { sheetKey } : {}),
-    ...(ticks !== undefined ? { ticks } : {}),
+    ...(hold !== 1 ? { hold } : {}),
     anchorX,
     anchorY,
   };
@@ -214,7 +220,7 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 }
 
 /**
- * Dev-only Vite middleware plugin enabling one-click save from the in-app Keyframe Workbench
+ * Dev-only Vite middleware plugin enabling one-click save from the in-app 12 FPS Keyframe Workbench
  * directly back into `src/render/spriteManifests.ts`.
  */
 export function studioSavePlugin(rootDir: string): Plugin {
@@ -226,7 +232,7 @@ export function studioSavePlugin(rootDir: string): Plugin {
     configureServer(server) {
       server.middlewares.use('/__studio/save-manifests', async (req, res, next) => {
         if (req.method === 'GET') {
-          sendJson(res, 200, { ok: true, devSaveAvailable: true });
+          sendJson(res, 200, { ok: true, devSaveAvailable: true, animFps: 12 });
           return;
         }
         if (req.method !== 'POST') {

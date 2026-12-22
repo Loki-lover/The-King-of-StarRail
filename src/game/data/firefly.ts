@@ -1,3 +1,4 @@
+import { animFrames } from '@engine/core/constants';
 import { toFixed } from '@engine/math/fixed';
 import type { FighterDef } from '@engine/types/fighter';
 
@@ -18,7 +19,7 @@ export const FIREFLY_DEF: FighterDef = {
   walkSpeedB: toFixed(2.7),
   dashSpeedF: toFixed(7.9),
   dashSpeedB: toFixed(6.4),
-  dashDuration: 11,
+  dashDuration: animFrames(2), // 2f @ 12 FPS (10 sim ticks)
   jumpVelocityY: toFixed(12.4),
   jumpVelocityX: toFixed(3.7),
   gravity: toFixed(0.6),
@@ -64,11 +65,11 @@ export const FIREFLY_DEF: FighterDef = {
       name: '普攻一·横斩',
       animKey: 'light_1',
       groundOnly: true,
-      totalFrames: 16,
+      totalFrames: animFrames(3), // 3f @ 12 FPS (15 sim ticks)
       hitboxes: [
         {
           startFrame: 5,
-          endFrame: 8,
+          endFrame: 10,
           box: {
             offsetX: toFixed(12),
             offsetY: toFixed(22),
@@ -103,7 +104,7 @@ export const FIREFLY_DEF: FighterDef = {
       name: '普攻二·连斩',
       animKey: 'light_2',
       groundOnly: true,
-      totalFrames: 20,
+      totalFrames: animFrames(4), // 4f @ 12 FPS (20 sim ticks)
       hitboxes: [
         {
           startFrame: 6,
@@ -143,10 +144,10 @@ export const FIREFLY_DEF: FighterDef = {
       name: '重击·贯穿',
       animKey: 'heavy',
       groundOnly: true,
-      totalFrames: 29,
+      totalFrames: animFrames(6), // 6f @ 12 FPS (30 sim ticks)
       hitboxes: [
         {
-          startFrame: 10,
+          startFrame: 11,
           endFrame: 15,
           box: {
             offsetX: toFixed(14),
@@ -184,11 +185,11 @@ export const FIREFLY_DEF: FighterDef = {
       animKey: 'air_attack',
       airOnly: true,
       cancelOnLand: true,
-      totalFrames: 28,
+      totalFrames: animFrames(5), // 5f @ 12 FPS (25 sim ticks)
       hitboxes: [
         {
           startFrame: 6,
-          endFrame: 22,
+          endFrame: 20,
           box: {
             offsetX: toFixed(4),
             offsetY: toFixed(-4),
@@ -221,11 +222,11 @@ export const FIREFLY_DEF: FighterDef = {
       name: '战技·飞火流萤',
       animKey: 'skill',
       groundOnly: true,
-      totalFrames: 32,
+      totalFrames: animFrames(6), // 6f @ 12 FPS (30 sim ticks)
       hitboxes: [
         {
-          startFrame: 8,
-          endFrame: 17,
+          startFrame: 10,
+          endFrame: 20,
           box: {
             offsetX: toFixed(-8),
             offsetY: toFixed(12),
@@ -264,14 +265,14 @@ export const FIREFLY_DEF: FighterDef = {
       name: '终结技·完全燃烧',
       animKey: 'ultimate',
       groundOnly: true,
-      totalFrames: 42,
-      superFlashFrames: 28,
-      invincibleRange: [1, 16],
-      enhancedInstallFrames: 600, // 10 seconds of Complete Combustion SAM mode!
+      totalFrames: animFrames(9), // 9f @ 12 FPS (45 sim ticks)
+      superFlashFrames: animFrames(5), // 5f @ 12 FPS (25 sim ticks)
+      invincibleRange: [1, 15],
+      enhancedInstallFrames: animFrames(120), // 10 seconds = 120f @ 12 FPS (600 sim ticks)
       hitboxes: [
         {
-          startFrame: 10,
-          endFrame: 21,
+          startFrame: 11,
+          endFrame: 25,
           box: {
             offsetX: toFixed(-18),
             offsetY: toFixed(4),
@@ -297,7 +298,7 @@ export const FIREFLY_DEF: FighterDef = {
       energyGainOnBlock: 0,
       impulses: [{ frame: 9, vx: toFixed(7.0), vy: 0 }],
       projectile: {
-        spawnFrame: 14,
+        spawnFrame: 16,
         offsetX: toFixed(36),
         offsetY: toFixed(36),
         width: toFixed(44),

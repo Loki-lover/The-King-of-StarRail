@@ -1,3 +1,4 @@
+import { animFrames } from '@engine/core/constants';
 import { toFixed } from '@engine/math/fixed';
 import type { FighterDef } from '@engine/types/fighter';
 
@@ -18,7 +19,7 @@ export const DANHENG_DEF: FighterDef = {
   walkSpeedB: toFixed(2.95),
   dashSpeedF: toFixed(8.2),
   dashSpeedB: toFixed(6.7),
-  dashDuration: 11,
+  dashDuration: animFrames(2), // 2f @ 12 FPS (10 sim ticks)
   jumpVelocityY: toFixed(12.6),
   jumpVelocityX: toFixed(3.9),
   gravity: toFixed(0.6),
@@ -63,11 +64,11 @@ export const DANHENG_DEF: FighterDef = {
       name: '云骑枪术·朔风',
       animKey: 'light_1',
       groundOnly: true,
-      totalFrames: 16,
+      totalFrames: animFrames(3), // 3f @ 12 FPS (15 sim ticks)
       hitboxes: [
         {
           startFrame: 5,
-          endFrame: 8,
+          endFrame: 10,
           box: {
             offsetX: toFixed(14),
             offsetY: toFixed(28),
@@ -100,7 +101,7 @@ export const DANHENG_DEF: FighterDef = {
       name: '云骑枪术·流岚',
       animKey: 'light_2',
       groundOnly: true,
-      totalFrames: 19,
+      totalFrames: animFrames(4), // 4f @ 12 FPS (20 sim ticks)
       hitboxes: [
         {
           startFrame: 6,
@@ -138,11 +139,11 @@ export const DANHENG_DEF: FighterDef = {
       name: '云骑枪术·疾雨',
       animKey: 'heavy',
       groundOnly: true,
-      totalFrames: 28,
+      totalFrames: animFrames(6), // 6f @ 12 FPS (30 sim ticks)
       hitboxes: [
         {
-          startFrame: 9,
-          endFrame: 14,
+          startFrame: 11,
+          endFrame: 15,
           box: {
             offsetX: toFixed(16),
             offsetY: toFixed(24),
@@ -177,10 +178,10 @@ export const DANHENG_DEF: FighterDef = {
       animKey: 'air_attack',
       airOnly: true,
       cancelOnLand: true,
-      totalFrames: 26,
+      totalFrames: animFrames(5), // 5f @ 12 FPS (25 sim ticks)
       hitboxes: [
         {
-          startFrame: 5,
+          startFrame: 6,
           endFrame: 20,
           box: {
             offsetX: toFixed(6),
@@ -212,11 +213,11 @@ export const DANHENG_DEF: FighterDef = {
       name: '战技·云骑枪术·长风',
       animKey: 'skill',
       groundOnly: true,
-      totalFrames: 30,
+      totalFrames: animFrames(6), // 6f @ 12 FPS (30 sim ticks)
       hitboxes: [
         {
-          startFrame: 9,
-          endFrame: 13,
+          startFrame: 11,
+          endFrame: 15,
           box: {
             offsetX: toFixed(12),
             offsetY: toFixed(20),
@@ -270,13 +271,13 @@ export const DANHENG_DEF: FighterDef = {
       name: '终结技·长梦一觉',
       animKey: 'ultimate',
       groundOnly: true,
-      totalFrames: 44,
-      superFlashFrames: 28,
-      invincibleRange: [1, 16],
+      totalFrames: animFrames(9), // 9f @ 12 FPS (45 sim ticks)
+      superFlashFrames: animFrames(5), // 5f @ 12 FPS (25 sim ticks)
+      invincibleRange: [1, 15],
       hitboxes: [
         {
-          startFrame: 9,
-          endFrame: 20,
+          startFrame: 11,
+          endFrame: 25,
           box: {
             offsetX: toFixed(10),
             offsetY: toFixed(14),
@@ -302,7 +303,7 @@ export const DANHENG_DEF: FighterDef = {
       energyGainOnBlock: 0,
       impulses: [{ frame: 8, vx: toFixed(9.5), vy: 0 }],
       projectile: {
-        spawnFrame: 15,
+        spawnFrame: 16,
         offsetX: toFixed(44),
         offsetY: toFixed(38),
         width: toFixed(52),
