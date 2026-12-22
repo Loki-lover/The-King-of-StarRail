@@ -32,24 +32,20 @@ function drawWorldBox(
 }
 
 /**
- * F1 Fighting-Game Debug Overlay:
- * - World-space Pushboxes (yellow), Hurtboxes (cyan), Hitboxes (red), Projectiles (magenta)
- * - Exact One-Way Platform Physics Surfaces (bright green dashed lines!)
- * - Deterministic State Hash, Frame Advantage, Platform State, and Live Rollback Metrics
+ * Pixel-space collision geometry drawn onto `#game-canvas`:
+ * Pushboxes (yellow), Hurtboxes (cyan), Active Hitboxes (red), Projectiles (magenta),
+ * and exact One-Way Platform Surfaces (green dashed lines).
  */
-export function renderDebugOverlay(
+export function renderDebugBoxes(
   ctx: CanvasRenderingContext2D,
   state: Readonly<GameState>,
   defs: readonly [FighterDef, FighterDef],
   stage: StageDef,
   camX: number,
   camY: number,
-  stats: RollbackStats,
-  peerChecksum: number | null,
 ): void {
   const floorY = stage.floorImageY;
 
-  // 1. One-Way Platform Physics Lines + Main Floor Line.
   ctx.save();
   ctx.strokeStyle = '#22c55e';
   ctx.lineWidth = 2;
@@ -70,7 +66,6 @@ export function renderDebugOverlay(
   ctx.stroke();
   ctx.restore();
 
-  // 2. Fighter & Projectile Collision Boxes.
   for (let i = 0; i < 2; i++) {
     const f = state.fighters[i]!;
     const def = defs[i]!;
@@ -84,21 +79,31 @@ export function renderDebugOverlay(
   for (const proj of state.projectiles) {
     drawWorldBox(ctx, getProjectileHitbox(proj), floorY, camX, camY, '#e879f9', 'rgba(232,121,249,0.28)');
   }
+}
 
-  // 3. Compact Telemetry Box.
+/**
+ * Razor-sharp HD debug telemetry panel rendered onto `#hud-canvas` (zero pixelated font blur!).
+ */
+export function renderDebugTelemetryHD(
+  ctx: CanvasRenderingContext2D,
+  state: Readonly<GameState>,
+  stage: StageDef,
+  stats: RollbackStats,
+  peerChecksum: number | null,
+): void {
   const px = 10;
   const py = 62;
-  const pw = 276;
-  const ph = peerChecksum !== null ? 78 : 66;
+  const pw = 310;
+  const ph = peerChecksum !== null ? 84 : 70;
 
   ctx.save();
   ctx.fillStyle = 'rgba(7, 11, 22, 0.86)';
   ctx.fillRect(px, py, pw, ph);
-  ctx.strokeStyle = '#334155';
+  ctx.strokeStyle = 'rgba(103, 232, 249, 0.45)';
   ctx.lineWidth = 1;
   ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
 
-  ctx.font = '8px monospace';
+  ctx.font = '600 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
   ctx.textAlign = 'left';
 
   const f0 = state.fighters[0];
@@ -107,40 +112,40 @@ export function renderDebugOverlay(
 
   ctx.fillStyle = '#67e8f9';
   ctx.fillText(
-    `F:${state.frame} HASH:${hashHex} STOP:${state.hitstopFrames} STAGE:${stage.id}`,
-    px + 6,
-    py + 12,
+    `FRAME:${state.frame}  HASH:${hashHex}  STOP:${state.hitstopFrames}  STAGE:${stage.id}`,
+    px + 7,
+    py + 13,
   );
 
-  ctx.fillStyle = '#e2e8f0';
+  ctx.fillStyle = '#f1f5f9';
   ctx.fillText(
-    `P1:${f0.action}(${f0.actionFrame}) ${f0.currentMove ?? '-'} Y:${Math.round(fromFixed(f0.y))} ${f0.standingPlatformId ? 'PLAT' : f0.grounded ? 'GND' : 'AIR'} ADV:${f0.lastFrameAdvantage >= 0 ? '+' : ''}${f0.lastFrameAdvantage}f`,
-    px + 6,
-    py + 24,
+    `P1:${f0.action}(${f0.actionFrame}) ${f0.facing > 0 ? '→' : '←'} ${f0.currentMove ?? '-'} Y:${Math.round(fromFixed(f0.y))} ${f0.standingPlatformId ? 'PLAT' : f0.grounded ? 'GND' : 'AIR'} ADV:${f0.lastFrameAdvantage >= 0 ? '+' : ''}${f0.lastFrameAdvantage}f`,
+    px + 7,
+    py + 26,
   );
   ctx.fillText(
-    `P2:${f1.action}(${f1.actionFrame}) ${f1.currentMove ?? '-'} Y:${Math.round(fromFixed(f1.y))} ${f1.standingPlatformId ? 'PLAT' : f1.grounded ? 'GND' : 'AIR'} ADV:${f1.lastFrameAdvantage >= 0 ? '+' : ''}${f1.lastFrameAdvantage}f`,
-    px + 6,
-    py + 36,
+    `P2:${f1.action}(${f1.actionFrame}) ${f1.facing > 0 ? '→' : '←'} ${f1.currentMove ?? '-'} Y:${Math.round(fromFixed(f1.y))} ${f1.standingPlatformId ? 'PLAT' : f1.grounded ? 'GND' : 'AIR'} ADV:${f1.lastFrameAdvantage >= 0 ? '+' : ''}${f1.lastFrameAdvantage}f`,
+    px + 7,
+    py + 39,
   );
 
   ctx.fillStyle = stats.desyncDetected ? '#fb7185' : '#4ade80';
   ctx.fillText(
-    `ROLLBACKS:${stats.totalRollbacks} LAST:${stats.lastRollbackDepth}f MAX:${stats.maxObservedRollback}f PRED:${stats.predictedFrames}f`,
-    px + 6,
-    py + 48,
+    `ROLLBACKS:${stats.totalRollbacks}  LAST:${stats.lastRollbackDepth}f  MAX:${stats.maxObservedRollback}f  PRED:${stats.predictedFrames}f`,
+    px + 7,
+    py + 52,
   );
 
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText('BOX: [GRN]Platform [YEL]Push [CYN]Hurt [RED]Hit [MAG]Proj', px + 6, py + 60);
+  ctx.fillText('BOX: [GRN]Platform [YEL]Push [CYN]Hurt [RED]Hit [MAG]Proj', px + 7, py + 64);
 
   if (peerChecksum !== null) {
     const peerHex = `0x${peerChecksum.toString(16).padStart(8, '0')}`;
     ctx.fillStyle = stats.desyncDetected ? '#f87171' : '#fde047';
     ctx.fillText(
       `NET SIM PEER-B:${peerHex}  ${stats.desyncDetected ? 'DESYNC!' : 'DETERMINISTIC OK'}`,
-      px + 6,
-      py + 72,
+      px + 7,
+      py + 77,
     );
   }
 

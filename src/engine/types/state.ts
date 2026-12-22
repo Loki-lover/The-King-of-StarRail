@@ -159,6 +159,13 @@ export type SimEvent =
       sp: number;
     }
   | {
+      type: 'turn';
+      player: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+      newFacing: 1 | -1;
+    }
+  | {
       type: 'dash';
       player: PlayerIndex;
       x: Fixed;

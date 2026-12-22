@@ -62,7 +62,16 @@ function detectDoubleTapBit(fighter: FighterState, bit: number, windowFrames: nu
 }
 
 /**
- * Detects classic fighting-game double-tap forward/back dash within DASH_DOUBLE_TAP_WINDOW frames.
+ * Detects classic fighting-game double-tap dash in world Left (-1) or Right (+1) direction.
+ */
+export function detectDoubleTapHorizontal(fighter: FighterState): -1 | 0 | 1 {
+  if (detectDoubleTapBit(fighter, InputBits.RIGHT, DASH_DOUBLE_TAP_WINDOW)) return 1;
+  if (detectDoubleTapBit(fighter, InputBits.LEFT, DASH_DOUBLE_TAP_WINDOW)) return -1;
+  return 0;
+}
+
+/**
+ * Detects double-tap forward/back relative to current facing.
  */
 export function detectDoubleTapDash(fighter: FighterState, forward: boolean): boolean {
   const dirBit =

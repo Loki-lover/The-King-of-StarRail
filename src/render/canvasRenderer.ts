@@ -6,7 +6,7 @@ import type { StageDef } from '@engine/types/stage';
 import type { FighterState, GameState, SimEvent } from '@engine/types/state';
 import { STAGE_LIST } from '@game/data/stages';
 import { FightingCamera } from './camera';
-import { renderDebugOverlay } from './debugOverlay';
+import { renderDebugBoxes, renderDebugTelemetryHD } from './debugOverlay';
 import { HudRenderer } from './hudRenderer';
 import { renderProceduralFighter, renderProjectile } from './proceduralSprites';
 import { ALL_SPRITE_MANIFESTS } from './spriteManifests';
@@ -23,16 +23,22 @@ interface AfterimageGhost {
   y: number;
   facing: 1 | -1;
   alpha: number;
-  tint: string;
 }
 
 /**
- * Master 640x360 hi-bit pixel HTML5 Canvas compositor.
- * Renders real Nano Banana sprite sheets, pixel stage backgrounds with jumpable platforms,
- * motion afterimages, surface-projected shadows, VFX, and the redesigned Star Rail HUD.
+ * Dual-Layer Canvas Compositor:
+ * - Layer 1 (`pixelCanvas`, 640x360, image-rendering: pixelated):
+ *   Pure pixel-art characters, multi-frame sprite animations, stage backgrounds, projectiles,
+ *   pixel sparks/shockwaves, and world collision boxes.
+ * - Layer 2 (`hudCanvas`, native HiDPI resolution × devicePixelRatio):
+ *   Razor-sharp non-pixelated UI fonts, HUD bars, portraits, floating damage/Break text,
+ *   Ultimate cut-in banners, and F1 debug telemetry.
  */
 export class CanvasRenderer {
-  private readonly ctx: CanvasRenderingContext2D;
+  private readonly pixelCtx: CanvasRenderingContext2D;
+  private readonly hudCanvas: HTMLCanvasElement;
+  private readonly hudCtx: CanvasRenderingContext2D;
+
   readonly camera = new FightingCamera();
   readonly vfx = new VfxManager();
   readonly hud = new HudRenderer();
@@ -43,21 +49,28 @@ export class CanvasRenderer {
 
   showDebug = false;
 
-  constructor(canvas: HTMLCanvasElement) {
-    canvas.width = VIEWPORT_WIDTH;
-    canvas.height = VIEWPORT_HEIGHT;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Could not initialize 2D canvas context.');
+  constructor(pixelCanvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement) {
+    pixelCanvas.width = VIEWPORT_WIDTH;
+    pixelCanvas.height = VIEWPORT_HEIGHT;
+    const pixelCtx = pixelCanvas.getContext('2d');
+    if (!pixelCtx) {
+      throw new Error('Could not initialize 2D pixel canvas context.');
     }
-    ctx.imageSmoothingEnabled = false;
-    this.ctx = ctx;
+    pixelCtx.imageSmoothingEnabled = false;
+    this.pixelCtx = pixelCtx;
 
-    // Register all generated Nano Banana hi-bit pixel character atlases & portraits!
+    this.hudCanvas = hudCanvas;
+    const hudCtx = hudCanvas.getContext('2d');
+    if (!hudCtx) {
+      throw new Error('Could not initialize 2D HD HUD canvas context.');
+    }
+    this.hudCtx = hudCtx;
+
     for (const manifest of ALL_SPRITE_MANIFESTS) {
       this.sprites.registerManifest(manifest);
     }
     this.stageRenderer.preload(STAGE_LIST);
+    this.syncHudCanvasResolution();
   }
 
   reset(p1MaxHp: number, p2MaxHp: number): void {
@@ -78,72 +91,120 @@ export class CanvasRenderer {
     rollbackStats: RollbackStats,
     peerChecksum: number | null,
   ): void {
-    const ctx = this.ctx;
-    ctx.imageSmoothingEnabled = false;
+    this.syncHudCanvasResolution();
 
     this.camera.update(state);
     this.vfx.update(state, stage.floorImageY);
-    this.updateAfterimages(state, defs);
+    this.updateAfterimages(state);
 
     const camX = this.camera.getRenderX();
     const camY = this.camera.getRenderY();
     const dimFactor = state.superFlashFrames > 0 ? 0.56 : 0;
 
+    // =========================================================================
+    // LAYER 1: PIXEL-ART WORLD CANVAS (640x360, crisp pixel art ONLY!)
+    // =========================================================================
+    const ctx = this.pixelCtx;
+    ctx.imageSmoothingEnabled = false;
     ctx.save();
-    // Apply subtle dramatic camera zoom around viewport center on Super Flash / Break / KO!
+
     if (Math.abs(this.camera.zoom - 1) > 0.002) {
       ctx.translate(VIEWPORT_WIDTH / 2, VIEWPORT_HEIGHT / 2);
       ctx.scale(this.camera.zoom, this.camera.zoom);
       ctx.translate(-VIEWPORT_WIDTH / 2, -VIEWPORT_HEIGHT / 2);
     }
 
-    // 1. Hi-bit Pixel Stage Background + Interactive Jumpable Platform Shimmers
     this.stageRenderer.render(ctx, stage, state.fighters, camX, camY, state.frame, dimFactor);
-
-    // 2. Motion Afterimages (Dash / Air-Dash / Skill / Complete Combustion trails!)
     this.renderAfterimages(ctx, stage, camX, camY);
 
-    // 3. Fighters (draw active attacker on top so attacks visually command priority!)
     const drawOrder: [0 | 1, 0 | 1] =
       state.fighters[0].action === 'attack' && state.fighters[1].action !== 'attack'
         ? [1, 0]
         : [0, 1];
 
     for (const idx of drawOrder) {
-      const f = state.fighters[idx];
-      const def = defs[idx];
-      this.drawFighter(ctx, f, def, stage, camX, camY, state.frame, state.hitstopFrames > 0);
+      this.drawFighter(
+        ctx,
+        state.fighters[idx],
+        defs[idx],
+        stage,
+        camX,
+        camY,
+        state.frame,
+        state.hitstopFrames > 0,
+      );
     }
 
-    // 4. Projectiles
     for (const proj of state.projectiles) {
       renderProjectile(ctx, proj, stage.floorImageY, camX, camY, state.frame);
     }
 
-    // 5. World-space VFX (directional hit streaks, Break shatters, popups)
     this.vfx.renderWorld(ctx, camX, camY);
 
-    // 6. Optional F1 Hitbox / Platform / Rollback Debug Overlay
     if (this.showDebug) {
-      renderDebugOverlay(ctx, state, defs, stage, camX, camY, rollbackStats, peerChecksum);
+      renderDebugBoxes(ctx, state, defs, stage, camX, camY);
     }
 
     ctx.restore();
-
-    // 7. Screen Flash (unzoomed full viewport)
     this.vfx.renderScreenFlash(ctx, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
 
-    // 8. Redesigned Honkai: Star Rail Pixel HUD
-    this.hud.render(ctx, state, defs, this.sprites);
+    // =========================================================================
+    // LAYER 2: NATIVE HiDPI HD TEXT & HUD CANVAS (crystal-clear typography!)
+    // =========================================================================
+    const hCtx = this.hudCtx;
+    hCtx.setTransform(1, 0, 0, 1, 0, 0);
+    hCtx.clearRect(0, 0, this.hudCanvas.width, this.hudCanvas.height);
+
+    const scaleX = this.hudCanvas.width / VIEWPORT_WIDTH;
+    const scaleY = this.hudCanvas.height / VIEWPORT_HEIGHT;
+    hCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    hCtx.imageSmoothingEnabled = true;
+
+    // Crisp HD floating damage / Break / Perfect Guard popups (synced to camera zoom!)
+    hCtx.save();
+    if (Math.abs(this.camera.zoom - 1) > 0.002) {
+      hCtx.translate(VIEWPORT_WIDTH / 2, VIEWPORT_HEIGHT / 2);
+      hCtx.scale(this.camera.zoom, this.camera.zoom);
+      hCtx.translate(-VIEWPORT_WIDTH / 2, -VIEWPORT_HEIGHT / 2);
+    }
+    this.vfx.renderPopupsHD(hCtx, camX, camY);
+    hCtx.restore();
+
+    // Crisp HD HUD (portraits, HP/Toughness/SP/Ult, announcements, Super Flash cut-in)
+    this.hud.render(hCtx, state, defs, this.sprites);
+
+    // Crisp HD F1 Debug Telemetry text panel
+    if (this.showDebug) {
+      renderDebugTelemetryHD(hCtx, state, stage, rollbackStats, peerChecksum);
+    }
   }
 
-  private updateAfterimages(
-    state: Readonly<GameState>,
-    defs: readonly [FighterDef, FighterDef],
-  ): void {
+  private syncHudCanvasResolution(): void {
+    const rect = this.hudCanvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = Math.min(2.5, window.devicePixelRatio || 1);
+    const targetW = Math.max(VIEWPORT_WIDTH * 2, Math.round(rect.width * dpr));
+    const targetH = Math.max(VIEWPORT_HEIGHT * 2, Math.round(rect.height * dpr));
+    if (this.hudCanvas.width !== targetW || this.hudCanvas.height !== targetH) {
+      this.hudCanvas.width = targetW;
+      this.hudCanvas.height = targetH;
+    }
+  }
+
+  private resolveClipKey(fighter: FighterState): string {
+    if (fighter.action === 'attack' && fighter.currentMove) {
+      return fighter.currentMove;
+    }
+    if (fighter.action === 'airborne') {
+      return fighter.vy >= 0 ? 'jump_up' : 'jump_fall';
+    }
+    return fighter.action;
+  }
+
+  private updateAfterimages(state: Readonly<GameState>): void {
     for (let i = this.afterimages.length - 1; i >= 0; i--) {
       const g = this.afterimages[i]!;
-      g.alpha -= 0.085;
+      g.alpha -= 0.09;
       if (g.alpha <= 0.02) {
         this.afterimages.splice(i, 1);
       }
@@ -153,7 +214,6 @@ export class CanvasRenderer {
 
     for (let i = 0; i < 2; i++) {
       const f = state.fighters[i]!;
-      const def = defs[i]!;
       const activeTrail =
         f.action === 'dash_f' ||
         f.action === 'dash_b' ||
@@ -161,18 +221,15 @@ export class CanvasRenderer {
         (f.enhancedFrames > 0 && state.frame % 6 === 0);
 
       if (activeTrail && state.frame % 3 === 0) {
-        const clipKey =
-          f.action === 'attack' && f.currentMove ? f.currentMove : f.action;
         this.afterimages.push({
           fighterId: f.fighterId,
-          clipKey,
+          clipKey: this.resolveClipKey(f),
           actionFrame: f.actionFrame,
           enhanced: f.enhancedFrames > 0,
           x: fromFixed(f.x),
           y: fromFixed(f.y),
           facing: f.facing,
-          alpha: 0.42,
-          tint: f.enhancedFrames > 0 ? def.palette.enhancedGlow : def.palette.weaponGlow,
+          alpha: 0.4,
         });
       }
     }
@@ -237,10 +294,7 @@ export class CanvasRenderer {
     globalFrame: number,
     inHitstop: boolean,
   ): void {
-    const clipKey =
-      fighter.action === 'attack' && fighter.currentMove
-        ? fighter.currentMove
-        : fighter.action;
+    const clipKey = this.resolveClipKey(fighter);
     const sprite = this.sprites.resolveFrame(
       fighter.fighterId,
       clipKey,
@@ -253,7 +307,7 @@ export class CanvasRenderer {
     const sx = Math.round(worldX - camX);
     const sy = Math.round(stage.floorImageY - worldY - camY);
 
-    // 1. Dynamic contact shadow projected onto the platform or floor directly beneath fighter!
+    // Dynamic contact shadow projected onto the platform or floor directly beneath fighter.
     const shadowAlt = this.findShadowAltitude(fighter, stage);
     const heightAboveShadow = Math.max(0, worldY - shadowAlt);
     const shadowY = Math.round(stage.floorImageY - shadowAlt - camY);
@@ -275,7 +329,6 @@ export class CanvasRenderer {
     const anchorX = (rect.anchorX ?? rect.w / 2) * scale;
     const anchorY = (rect.anchorY ?? rect.h) * scale;
 
-    // 2. Micro-animation juice (breathing, walk stride bob, squash/stretch, hitstop shake!).
     let shakeX = 0;
     let bobY = 0;
     let scaleX = 1;
@@ -286,15 +339,13 @@ export class CanvasRenderer {
       shakeX = globalFrame % 2 === 0 ? -3 : 3;
     }
 
-    if (fighter.action === 'idle') {
-      const breath = Math.sin(fighter.actionFrame * 0.11);
-      scaleY = 1 + breath * 0.018;
-      scaleX = 1 - breath * 0.012;
-    } else if (fighter.action === 'walk_f' || fighter.action === 'walk_b') {
-      bobY = -Math.abs(Math.round(Math.sin(fighter.actionFrame * 0.34) * 3));
-    } else if (fighter.action === 'jump_squat') {
-      scaleX = 1.1;
-      scaleY = 0.88;
+    if (fighter.action === 'jump_squat') {
+      scaleX = 1.09;
+      scaleY = 0.89;
+    } else if (fighter.action === 'turn') {
+      // Crisp slight squash during turnaround skid brake!
+      scaleX = fighter.actionFrame <= 2 ? 0.86 : 1.04;
+      scaleY = fighter.actionFrame <= 2 ? 1.03 : 0.98;
     } else if (fighter.action === 'knockdown' || fighter.action === 'ko') {
       rot = -Math.PI * 0.42;
       bobY = -6;
@@ -303,16 +354,15 @@ export class CanvasRenderer {
     ctx.save();
     ctx.translate(sx + shakeX, sy + bobY);
 
-    // Invincibility flicker on wakeup / backdash
     if (fighter.invincibleFrames > 0 && fighter.actionFrame % 4 < 2) {
       ctx.globalAlpha = 0.65;
     }
 
-    // Firefly Complete Combustion flaming aura halo behind sprite!
+    // Firefly Complete Combustion flaming aura halo behind sprite.
     if (fighter.enhancedFrames > 0) {
       const auraPulse = 36 + Math.sin(globalFrame * 0.25) * 4;
       const grad = ctx.createRadialGradient(0, -40, 4, 0, -40, auraPulse);
-      grad.addColorStop(0, 'rgba(255, 145, 36, 0.45)');
+      grad.addColorStop(0, 'rgba(255, 145, 36, 0.46)');
       grad.addColorStop(0.6, 'rgba(255, 92, 24, 0.22)');
       grad.addColorStop(1, 'rgba(255, 92, 24, 0)');
       ctx.fillStyle = grad;
@@ -339,7 +389,6 @@ export class CanvasRenderer {
       Math.round(rect.h * scale),
     );
 
-    // Guard luminous hexagonal energy barrier arc in front of fighter
     if (fighter.action === 'guard' || fighter.action === 'blockstun') {
       ctx.strokeStyle = fighter.guardJustPressedFrames > 0 ? '#fef08a' : '#7dd3fc';
       ctx.lineWidth = fighter.guardJustPressedFrames > 0 ? 3 : 2;
@@ -348,7 +397,6 @@ export class CanvasRenderer {
       ctx.stroke();
     }
 
-    // Weakness Broken spinning golden stars overhead
     if (fighter.action === 'weakness_broken') {
       for (let i = 0; i < 3; i++) {
         const ang = globalFrame * 0.2 + (i * Math.PI * 2) / 3;

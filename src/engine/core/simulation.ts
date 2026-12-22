@@ -43,6 +43,7 @@ import {
   TOUGHNESS_REGEN_DELAY,
   TOUGHNESS_REGEN_INTERVAL,
   TRAINING_RECOVERY_IDLE_FRAMES,
+  TURN_DURATION_FRAMES,
   VARIABLE_JUMP_CUT_MIN_VY,
   VARIABLE_JUMP_CUT_MULT,
   WAKEUP_FRAMES,
@@ -53,11 +54,9 @@ import {
 } from './constants';
 import {
   consumeBufferedMove,
-  detectDoubleTapDash,
   detectDoubleTapDown,
+  detectDoubleTapHorizontal,
   getLatestInput,
-  isHoldingBack,
-  isHoldingForward,
   isJustPressed,
   pushInputHistory,
   updateInputBuffers,
@@ -175,6 +174,7 @@ function canGuardIncoming(defender: FighterState, attackerX: number): boolean {
   if (
     defender.action !== 'idle' &&
     defender.action !== 'walk_b' &&
+    defender.action !== 'turn' &&
     defender.action !== 'crouch' &&
     defender.action !== 'guard' &&
     defender.action !== 'blockstun'
@@ -205,21 +205,40 @@ function dropThroughPlatform(fighter: FighterState): void {
 function triggerAirDash(
   fighter: FighterState,
   def: FighterDef,
-  forward: boolean,
+  dir: 1 | -1,
   events: SimEvent[],
 ): void {
   fighter.airDashesRemaining -= 1;
-  fighter.action = forward ? 'dash_f' : 'dash_b';
+  fighter.facing = dir;
+  fighter.action = 'dash_f';
   fighter.actionFrame = 0;
   fighter.vy = 0;
-  fighter.vx = (forward ? 1 : -1) * fighter.facing * (forward ? def.dashSpeedF : def.dashSpeedB);
+  fighter.vx = dir * def.dashSpeedF;
   events.push({
     type: 'dash',
     player: fighter.playerIndex,
     x: fighter.x,
     y: fighter.y,
-    forward,
+    forward: true,
     air: true,
+  });
+}
+
+function startTurn(
+  fighter: FighterState,
+  newFacing: 1 | -1,
+  events: SimEvent[],
+): void {
+  fighter.facing = newFacing;
+  fighter.action = 'turn';
+  fighter.actionFrame = 0;
+  fighter.vx = fpMul(fighter.vx, toFixed(0.32));
+  events.push({
+    type: 'turn',
+    player: fighter.playerIndex,
+    x: fighter.x,
+    y: fighter.y,
+    newFacing,
   });
 }
 
@@ -273,15 +292,8 @@ function stepFighterBehavior(
     fighter.comboDamage = 0;
   }
 
-  // Auto-face opponent in neutral grounded states (works on floor AND elevated platforms!).
-  if (
-    fighter.grounded &&
-    (fighter.action === 'idle' ||
-      fighter.action === 'walk_f' ||
-      fighter.action === 'walk_b' ||
-      fighter.action === 'crouch' ||
-      fighter.action === 'guard')
-  ) {
+  // Auto-face opponent ONLY when actively guarding so players have full free directional control!
+  if (fighter.grounded && fighter.action === 'guard') {
     if (opponent.x > fighter.x) fighter.facing = 1;
     else if (opponent.x < fighter.x) fighter.facing = -1;
   }
@@ -567,30 +579,31 @@ function stepFighterBehavior(
         }
       }
 
-      // 5. Mid-air Dash (Direction + Guard OR double-tap Left/Right)!
+      // 5. Mid-air Dash (Direction + Guard OR double-tap Left/Right — turns freely in air!).
       const guardJust = isJustPressed(fighter, InputBits.GUARD);
-      const holdingF = isHoldingForward(input, fighter.facing);
-      const holdingB = isHoldingBack(input, fighter.facing);
+      const doubleTapAir = detectDoubleTapHorizontal(fighter);
       if (fighter.airDashesRemaining > 0) {
-        if ((guardJust && holdingF) || detectDoubleTapDash(fighter, true)) {
-          triggerAirDash(fighter, def, true, events);
+        if ((guardJust && hasInput(input, InputBits.RIGHT)) || doubleTapAir === 1) {
+          triggerAirDash(fighter, def, 1, events);
           return;
         }
-        if ((guardJust && holdingB) || detectDoubleTapDash(fighter, false)) {
-          triggerAirDash(fighter, def, false, events);
+        if ((guardJust && hasInput(input, InputBits.LEFT)) || doubleTapAir === -1) {
+          triggerAirDash(fighter, def, -1, events);
           return;
         }
       }
 
-      // 6. Mid-air Double Jump!
+      // 6. Mid-air Double Jump (also turns facing toward held horizontal direction!).
       if (isJustPressed(fighter, InputBits.UP) && fighter.airJumpsRemaining > 0) {
         fighter.airJumpsRemaining -= 1;
         fighter.jumpBufferFrames = 0;
         fighter.actionFrame = 0;
         fighter.vy = fpMul(def.jumpVelocityY, toFixed(0.92));
         if (hasInput(input, InputBits.RIGHT)) {
+          fighter.facing = 1;
           fighter.vx = def.jumpVelocityX;
         } else if (hasInput(input, InputBits.LEFT)) {
+          fighter.facing = -1;
           fighter.vx = -def.jumpVelocityX;
         }
         events.push({
@@ -600,6 +613,60 @@ function stepFighterBehavior(
           y: fighter.y,
           doubleJump: true,
         });
+      }
+      return;
+    }
+
+    case 'turn': {
+      // Turnaround is 100% responsive: instantly cancellable into attacks, jump, dash, or guard!
+      if (fighter.bufferedMove) {
+        const moveId: MoveId =
+          fighter.bufferedMove === 'light_2' ? 'light_1' : fighter.bufferedMove;
+        if (startMove(state, fighter, def, moveId, events)) {
+          consumeBufferedMove(fighter);
+          return;
+        }
+      }
+
+      if (hasInput(input, InputBits.GUARD) && !hasInput(input, InputBits.LEFT) && !hasInput(input, InputBits.RIGHT)) {
+        fighter.action = 'guard';
+        fighter.actionFrame = 0;
+        fighter.vx = 0;
+        return;
+      }
+
+      if (hasInput(input, InputBits.UP) || fighter.jumpBufferFrames > 0) {
+        fighter.action = 'jump_squat';
+        fighter.actionFrame = 0;
+        fighter.jumpBufferFrames = 0;
+        return;
+      }
+
+      // Immediate reverse if player snaps stick back the other way!
+      const wantDir: -1 | 0 | 1 = hasInput(input, InputBits.RIGHT)
+        ? 1
+        : hasInput(input, InputBits.LEFT)
+          ? -1
+          : 0;
+      if (wantDir !== 0 && wantDir !== fighter.facing) {
+        startTurn(fighter, wantDir, events);
+        return;
+      }
+
+      // Gently build momentum into the new direction during second half of turn.
+      if (wantDir === fighter.facing && fighter.actionFrame >= 3) {
+        fighter.vx = fpMul(def.walkSpeedF, toFixed(0.62)) * fighter.facing;
+      }
+
+      if (fighter.actionFrame >= TURN_DURATION_FRAMES) {
+        if (wantDir === fighter.facing) {
+          fighter.action = 'walk_f';
+          fighter.actionFrame = 0;
+          fighter.vx = def.walkSpeedF * fighter.facing;
+        } else {
+          fighter.action = 'idle';
+          fighter.actionFrame = 0;
+        }
       }
       return;
     }
@@ -629,15 +696,21 @@ function stepFighterBehavior(
         return;
       }
 
-      // 3. Check Dash (Direction + Guard button tap OR double-tap forward/back).
+      // 3. Directional Dash (Direction + Guard button tap OR double-tap Left/Right).
       const guardJustPressed = isJustPressed(fighter, InputBits.GUARD);
-      const holdingF = isHoldingForward(input, fighter.facing);
-      const holdingB = isHoldingBack(input, fighter.facing);
+      const doubleTapDir = detectDoubleTapHorizontal(fighter);
+      const wantDir: -1 | 0 | 1 = hasInput(input, InputBits.RIGHT)
+        ? 1
+        : hasInput(input, InputBits.LEFT)
+          ? -1
+          : 0;
 
-      if ((guardJustPressed && holdingF) || detectDoubleTapDash(fighter, true)) {
+      if ((guardJustPressed && wantDir !== 0) || doubleTapDir !== 0) {
+        const dashDir = (doubleTapDir !== 0 ? doubleTapDir : wantDir) as 1 | -1;
+        fighter.facing = dashDir;
         fighter.action = 'dash_f';
         fighter.actionFrame = 0;
-        fighter.vx = def.dashSpeedF * fighter.facing;
+        fighter.vx = def.dashSpeedF * dashDir;
         events.push({
           type: 'dash',
           player: fighter.playerIndex,
@@ -649,24 +722,10 @@ function stepFighterBehavior(
         return;
       }
 
-      if ((guardJustPressed && holdingB) || detectDoubleTapDash(fighter, false)) {
-        fighter.action = 'dash_b';
-        fighter.actionFrame = 0;
-        fighter.vx = -def.dashSpeedB * fighter.facing;
-        fighter.invincibleFrames = Math.max(fighter.invincibleFrames, 7);
-        events.push({
-          type: 'dash',
-          player: fighter.playerIndex,
-          x: fighter.x,
-          y: fighter.y,
-          forward: false,
-          air: false,
-        });
-        return;
-      }
-
-      // 4. Dedicated Guard hold (when neutral/back + GUARD held).
+      // 4. Dedicated Guard hold (auto-faces opponent!).
       if (hasInput(input, InputBits.GUARD)) {
+        if (opponent.x > fighter.x) fighter.facing = 1;
+        else if (opponent.x < fighter.x) fighter.facing = -1;
         fighter.action = 'guard';
         fighter.vx = 0;
         return;
@@ -674,14 +733,18 @@ function stepFighterBehavior(
 
       // 5. Jump (supports buffered jump right upon landing!).
       if (hasInput(input, InputBits.UP) || fighter.jumpBufferFrames > 0) {
+        if (wantDir !== 0) fighter.facing = wantDir;
         fighter.action = 'jump_squat';
         fighter.actionFrame = 0;
         fighter.jumpBufferFrames = 0;
         return;
       }
 
-      // 6. Crouch.
+      // 6. Crouch (also allows turning while crouching!).
       if (hasInput(input, InputBits.DOWN)) {
+        if (wantDir !== 0 && wantDir !== fighter.facing) {
+          fighter.facing = wantDir;
+        }
         if (fighter.action !== 'crouch') {
           fighter.action = 'crouch';
           fighter.actionFrame = 0;
@@ -690,8 +753,12 @@ function stepFighterBehavior(
         return;
       }
 
-      // 7. Walk forward / back.
-      if (holdingF) {
+      // 7. Free directional movement with crisp `turn` turnaround pivot!
+      if (wantDir !== 0) {
+        if (wantDir !== fighter.facing) {
+          startTurn(fighter, wantDir, events);
+          return;
+        }
         if (fighter.action !== 'walk_f') {
           fighter.action = 'walk_f';
           fighter.actionFrame = 0;
@@ -700,16 +767,7 @@ function stepFighterBehavior(
         return;
       }
 
-      if (holdingB) {
-        if (fighter.action !== 'walk_b') {
-          fighter.action = 'walk_b';
-          fighter.actionFrame = 0;
-        }
-        fighter.vx = -def.walkSpeedB * fighter.facing;
-        return;
-      }
-
-      // 8. Neutral idle.
+      // 8. Neutral idle (keep current facing!).
       if (fighter.action !== 'idle') {
         fighter.action = 'idle';
         fighter.actionFrame = 0;

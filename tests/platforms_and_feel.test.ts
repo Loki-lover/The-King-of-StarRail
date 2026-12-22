@@ -125,4 +125,35 @@ describe('Jumpable Platforms & Combat Feel Upgrades', () => {
     expect(state.fighters[1].sp).toBe(3);
     expect(state.fighters[1].energy).toBe(28);
   });
+
+  it('triggers crisp turnaround pivot action when changing direction and supports instant attack cancel', () => {
+    const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, {
+      stageId: 'penacony',
+      skipIntro: true,
+    });
+    expect(state.fighters[0].facing).toBe(1);
+
+    // Press LEFT while facing RIGHT -> flips facing to -1, enters `turn`, emits `turn` event!
+    const evsTurn = stepSimulation(state, [InputBits.LEFT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    expect(state.fighters[0].facing).toBe(-1);
+    expect(state.fighters[0].action).toBe('turn');
+    expect(evsTurn.some((e) => e.type === 'turn' && e.newFacing === -1)).toBe(true);
+
+    // Hold LEFT through the 6-frame turnaround -> smoothly transitions into `walk_f` running left!
+    for (let f = 0; f < 7; f++) {
+      stepSimulation(state, [InputBits.LEFT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    }
+    expect(state.fighters[0].action).toBe('walk_f');
+    expect(state.fighters[0].facing).toBe(-1);
+    expect(state.fighters[0].vx).toBeLessThan(0);
+
+    // Snap RIGHT to enter `turn` again, then immediately cancel `turn` into `light_1` with zero lag!
+    stepSimulation(state, [InputBits.RIGHT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    expect(state.fighters[0].action).toBe('turn');
+    expect(state.fighters[0].facing).toBe(1);
+
+    stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    expect(state.fighters[0].action).toBe('attack');
+    expect(state.fighters[0].currentMove).toBe('light_1');
+  });
 });

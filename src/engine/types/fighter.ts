@@ -22,6 +22,7 @@ export type FighterActionId =
   | 'idle'
   | 'walk_f'
   | 'walk_b'
+  | 'turn'
   | 'crouch'
   | 'dash_f'
   | 'dash_b'

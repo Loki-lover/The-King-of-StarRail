@@ -15,6 +15,7 @@ function requireEl<T extends HTMLElement>(id: string): T {
 
 function bootstrap(): void {
   const canvas = requireEl<HTMLCanvasElement>('game-canvas');
+  const hudCanvas = requireEl<HTMLCanvasElement>('hud-canvas');
   const overlayRoot = requireEl<HTMLDivElement>('overlay-root');
   const btnSelectModal = requireEl<HTMLButtonElement>('btn-select-modal');
   const btnStage = requireEl<HTMLButtonElement>('btn-stage');
@@ -28,7 +29,7 @@ function bootstrap(): void {
 
   const input = new LocalInputManager();
   const audio = new SynthAudio();
-  const renderer = new CanvasRenderer(canvas);
+  const renderer = new CanvasRenderer(canvas, hudCanvas);
 
   const session = new GameSession({
     p1Id: 'firefly',

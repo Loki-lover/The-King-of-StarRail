@@ -26,6 +26,7 @@ export const MAX_FIGHTER_SEPARATION = toFixed(560);
 export const GROUND_FRICTION = toFixed(0.72);
 export const AIR_FRICTION = toFixed(0.05);
 export const JUMP_SQUAT_FRAMES = 3;
+export const TURN_DURATION_FRAMES = 6;
 export const KNOCKDOWN_FRAMES = 28;
 export const WAKEUP_FRAMES = 12;
 export const WAKEUP_INVINCIBLE_FRAMES = 18;

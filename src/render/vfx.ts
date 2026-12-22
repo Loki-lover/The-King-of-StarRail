@@ -227,6 +227,14 @@ export class VfxManager {
           break;
         }
 
+        case 'turn': {
+          const wx = fromFixed(ev.x);
+          const wy = floorImageY - fromFixed(ev.y);
+          // Crisp skid dust puff under boots when pivoting turnaround!
+          this.spawnBurst(wx, wy - 2, '#e2e8f0', 6, 2.2, 2, false);
+          break;
+        }
+
         case 'dash': {
           const wx = fromFixed(ev.x);
           const wy = floorImageY - fromFixed(ev.y) - (ev.air ? 30 : 6);
@@ -333,6 +341,7 @@ export class VfxManager {
     }
   }
 
+  /** Pixel-art sparks & shockwaves drawn onto the 640x360 pixel world canvas. */
   renderWorld(ctx: CanvasRenderingContext2D, camX: number, camY: number): void {
     for (const w of this.waves) {
       const alpha = Math.max(0, w.life / w.maxLife);
@@ -367,17 +376,23 @@ export class VfxManager {
       }
       ctx.restore();
     }
+  }
 
+  /** Crisp non-pixelated HD floating damage / Break / Perfect Guard popups on `#hud-canvas`. */
+  renderPopupsHD(ctx: CanvasRenderingContext2D, camX: number, camY: number): void {
+    const fontFamily = '"Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
     for (const pop of this.popups) {
       const alpha = Math.min(1, (pop.life / pop.maxLife) * 1.6);
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = pop.big ? 'bold 11px monospace' : 'bold 9px monospace';
+      ctx.font = pop.big ? `800 12.5px ${fontFamily}` : `700 10.5px ${fontFamily}`;
       ctx.textAlign = 'center';
-      const px = Math.round(pop.x - camX);
-      const py = Math.round(pop.y - camY);
-      ctx.fillStyle = '#070b15';
-      ctx.fillText(pop.text, px + 1, py + 1);
+      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = 'rgba(5, 9, 18, 0.92)';
+      ctx.lineJoin = 'round';
+      const px = pop.x - camX;
+      const py = pop.y - camY;
+      ctx.strokeText(pop.text, px, py);
       ctx.fillStyle = pop.color;
       ctx.fillText(pop.text, px, py);
       ctx.restore();
