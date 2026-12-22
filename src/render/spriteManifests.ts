@@ -1,8 +1,8 @@
 import type { CharacterSpriteManifest, SpriteFrameRect } from './spriteRegistry';
 
-const CELL = 160;
+const CELL = 200;
 
-function cell(col: number, row: number, anchorX = 80, anchorY = 154): SpriteFrameRect {
+function cell(col: number, row: number, anchorX = 100, anchorY = 192): SpriteFrameRect {
   return {
     x: col * CELL,
     y: row * CELL,
@@ -132,7 +132,7 @@ export const FIREFLY_SPRITE_MANIFEST: CharacterSpriteManifest = {
       loop: false,
     },
     heavy: {
-      frames: [cell(4, 2), cell(4, 2), cell(5, 2), cell(5, 2), cell(5, 2), cell(1, 1)],
+      frames: [cell(4, 2), cell(4, 2), cell(5, 2, 98, 192), cell(5, 2, 98, 192), cell(5, 2, 98, 192), cell(1, 1)],
       ticksPerFrame: 5,
       loop: false,
     },
@@ -272,7 +272,7 @@ export const DANHENG_SPRITE_MANIFEST: CharacterSpriteManifest = {
       loop: false,
     },
     heavy: {
-      frames: [cell(4, 1), cell(1, 0), cell(2, 2, 78, 154), cell(2, 2, 78, 154), cell(1, 1)],
+      frames: [cell(4, 1), cell(1, 0), cell(2, 2), cell(2, 2), cell(1, 1)],
       ticksPerFrame: 5,
       loop: false,
     },
@@ -287,7 +287,7 @@ export const DANHENG_SPRITE_MANIFEST: CharacterSpriteManifest = {
       loop: false,
     },
     ultimate: {
-      frames: [cell(4, 1), cell(5, 1), cell(5, 2), cell(5, 2), cell(2, 2, 78, 154), cell(1, 1)],
+      frames: [cell(4, 1), cell(5, 1), cell(5, 2), cell(5, 2), cell(2, 2), cell(1, 1)],
       ticksPerFrame: 7,
       loop: false,
     },

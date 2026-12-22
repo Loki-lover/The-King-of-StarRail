@@ -1,16 +1,15 @@
 """
 Automated Chroma-Key & Multi-Frame Sprite Atlas Processor for The King of StarRail.
 
-Supports both:
-- Legacy 4x3 single sheets (12 poses)
-- Full 32-frame dual 4x4 sheets (--move-sheet + --combat-sheet => 8x4 32-frame transparent PNG!)
-
-Pipeline:
+Key Features:
 1. Border flood-fill chroma-key removal (#FF00FF) + strict enclosed-magenta pocket removal
-   (protects purple/cyan eyes!) + 2-pass anti-halo edge despill.
+   (protects purple/cyan eyes) + 2-pass anti-halo edge despill.
 2. Row/column valley-cut slicing so wide slashes/spears never clip into adjacent cells.
-3. Canonical character height scaling from `idle_0` + boot-centroid horizontal foot locking.
-4. Outputs clean transparent PNG atlas + JSON frame manifest.
+3. PER-SHEET canonical character body-height scaling so Move sheets and Combat sheets
+   always render the character's body at the EXACT SAME pixel height (no shrinking during attacks!).
+4. Generous 200x200 atlas cells so wide sword slashes, spears, and SAM wings never trigger
+   cell-clamping downscale.
+5. Boot-centroid horizontal foot locking so forward attacks project cleanly into hitboxes.
 """
 from __future__ import annotations
 
@@ -102,7 +101,7 @@ def remove_background_floodfill(img: Image.Image, tol: float = 105.0) -> Image.I
                         visited[nidx] = 1
                         q.append((nx, ny))
 
-    # Strict enclosed pure-magenta pocket removal (won't affect eye iris tints!)
+    # Strict enclosed pure-magenta pocket removal (protects eye iris tints)
     for y in range(h):
         for x in range(w):
             r, g, b, a = px[x, y]
@@ -188,6 +187,11 @@ def find_foot_pivot_x(sprite: Image.Image) -> int:
     return w // 2
 
 
+def measure_cell_height(cell: Image.Image) -> int:
+    bbox = cell.getbbox()
+    return (bbox[3] - bbox[1]) if bbox else 160
+
+
 def extract_grid_cells(
     input_path: Path,
     cols: int,
@@ -213,37 +217,31 @@ def extract_grid_cells(
 
 
 def pack_cells_into_atlas(
-    named_cells: list[tuple[str, Image.Image]],
+    named_cells: list[tuple[str, Image.Image, float]],
     atlas_cols: int,
     cell_size: int,
-    target_char_height: int,
     output_png: Path,
 ) -> dict:
     atlas_rows = math.ceil(len(named_cells) / atlas_cols)
     atlas = Image.new("RGBA", (atlas_cols * cell_size, atlas_rows * cell_size), (0, 0, 0, 0))
     frames_meta: dict[str, dict] = {}
 
-    # Canonical height reference from first cell (`idle_0`).
-    ref_bbox = named_cells[0][1].getbbox()
-    ref_h = (ref_bbox[3] - ref_bbox[1]) if ref_bbox else 160
-    base_scale = target_char_height / max(1, ref_h)
-
-    for idx, (pose, cell) in enumerate(named_cells):
+    for idx, (pose, cell, sheet_scale) in enumerate(named_cells):
         r = idx // atlas_cols
         c = idx % atlas_cols
         dest_x = c * cell_size
         dest_y = r * cell_size
         anchor_x = cell_size // 2
-        anchor_y = cell_size - 6
+        anchor_y = cell_size - 8
 
         bbox = cell.getbbox()
         if bbox:
             cropped = cell.crop(bbox)
             cw, ch = cropped.size
             fit_scale = min(
-                base_scale,
-                (cell_size - 8) / max(1, cw),
-                (cell_size - 8) / max(1, ch),
+                sheet_scale,
+                (cell_size - 6) / max(1, cw),
+                (cell_size - 6) / max(1, ch),
             )
             nw = max(1, int(round(cw * fit_scale)))
             nh = max(1, int(round(ch * fit_scale)))
@@ -299,23 +297,44 @@ def main() -> None:
     parser.add_argument("--legacy-combat-sheet", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--manifest", type=Path)
-    parser.add_argument("--cell-size", type=int, default=160)
+    parser.add_argument("--cell-size", type=int, default=200)
     parser.add_argument("--char-height", type=int, default=84)
+    parser.add_argument("--move-ref-height", type=float, default=0.0)
+    parser.add_argument("--combat-ref-height", type=float, default=0.0)
+    parser.add_argument("--legacy-ref-height", type=float, default=0.0)
     parser.add_argument("--tol", type=float, default=105.0)
     args = parser.parse_args()
 
-    named_cells: list[tuple[str, Image.Image]] = []
+    named_cells: list[tuple[str, Image.Image, float]] = []
+
     if args.move_sheet:
         move_cells = extract_grid_cells(args.move_sheet, 4, 4, args.tol)
+        ref_h = args.move_ref_height if args.move_ref_height > 0 else float(measure_cell_height(move_cells[0]))
+        move_scale = args.char_height / max(1.0, ref_h)
+        print(f"Move sheet ref_h={ref_h:.1f} -> scale={move_scale:.4f}")
         for name, cell in zip(MOVE_16_NAMES, move_cells):
-            named_cells.append((name, cell))
+            named_cells.append((name, cell, move_scale))
+
     if args.combat_sheet:
         combat_cells = extract_grid_cells(args.combat_sheet, 4, 4, args.tol)
+        # Auto-estimate upright body height from standard standing slash poses (light_1_1, light_2_0, light_2_1)
+        # adjusted by 1.04 for wide combat stance leg bend!
+        if args.combat_ref_height > 0:
+            ref_h = args.combat_ref_height
+        else:
+            stance_samples = [measure_cell_height(combat_cells[i]) for i in (1, 2, 3)]
+            ref_h = (sum(stance_samples) / len(stance_samples)) * 1.04
+        combat_scale = args.char_height / max(1.0, ref_h)
+        print(f"Combat sheet ref_h={ref_h:.1f} -> scale={combat_scale:.4f}")
         for name, cell in zip(COMBAT_16_NAMES, combat_cells):
-            named_cells.append((name, cell))
+            named_cells.append((name, cell, combat_scale))
+
     if args.legacy_combat_sheet:
-        # Extract the 6 combat poses from a 4x3 sheet (indices 4..9: light_1, light_2, heavy, air, skill, ult)
         legacy_cells = extract_grid_cells(args.legacy_combat_sheet, 4, 3, args.tol)
+        # Cell 0 of a 4x3 sheet is `idle`, giving the EXACT upright body height of that sheet!
+        ref_h = args.legacy_ref_height if args.legacy_ref_height > 0 else float(measure_cell_height(legacy_cells[0]))
+        legacy_scale = args.char_height / max(1.0, ref_h)
+        print(f"Legacy combat sheet ref_h={ref_h:.1f} -> scale={legacy_scale:.4f}")
         legacy_map = [
             ("light_1_1", 4),
             ("light_2_1", 5),
@@ -326,7 +345,7 @@ def main() -> None:
         ]
         for name, idx in legacy_map:
             if idx < len(legacy_cells):
-                named_cells.append((name, legacy_cells[idx]))
+                named_cells.append((name, legacy_cells[idx], legacy_scale))
 
     if not named_cells:
         raise SystemExit("Provide --move-sheet and/or --combat-sheet.")
@@ -335,13 +354,12 @@ def main() -> None:
         named_cells,
         atlas_cols=8 if len(named_cells) > 16 else 4,
         cell_size=args.cell_size,
-        target_char_height=args.char_height,
         output_png=args.output,
     )
     if args.manifest:
         args.manifest.parent.mkdir(parents=True, exist_ok=True)
         args.manifest.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"Packed {len(named_cells)} frames -> {args.output}")
+    print(f"Packed {len(named_cells)} normalized frames -> {args.output} (@ {args.cell_size}px cells)")
 
 
 if __name__ == "__main__":
