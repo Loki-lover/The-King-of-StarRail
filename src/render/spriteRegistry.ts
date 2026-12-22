@@ -12,6 +12,8 @@ export interface SpriteFrameRect {
   /** Foot anchor relative to frame top-left in source pixels. Defaults to bottom-center. */
   anchorX?: number;
   anchorY?: number;
+  /** Optional per-frame hold duration in 60 FPS ticks (overrides clip.ticksPerFrame). */
+  ticks?: number;
 }
 
 export interface SpriteClipDef {
@@ -118,11 +120,22 @@ export class SpriteRegistry {
     const clip = record.manifest.clips[clipKey] ?? record.manifest.clips['idle'];
     if (!clip || clip.frames.length === 0) return null;
 
-    const rawIdx = Math.floor(Math.max(0, actionFrame) / Math.max(1, clip.ticksPerFrame));
-    const idx = clip.loop
-      ? rawIdx % clip.frames.length
-      : Math.min(clip.frames.length - 1, rawIdx);
-    const rect = clip.frames[idx];
+    const defaultTicks = Math.max(1, clip.ticksPerFrame);
+    let totalDuration = 0;
+    for (const f of clip.frames) {
+      totalDuration += Math.max(1, f.ticks ?? defaultTicks);
+    }
+    const clampedTick = Math.max(0, actionFrame);
+    const localTick = clip.loop ? clampedTick % totalDuration : Math.min(totalDuration - 1, clampedTick);
+    let acc = 0;
+    let rect = clip.frames[clip.frames.length - 1];
+    for (const f of clip.frames) {
+      acc += Math.max(1, f.ticks ?? defaultTicks);
+      if (localTick < acc) {
+        rect = f;
+        break;
+      }
+    }
     if (!rect) return null;
 
     const key = rect.sheetKey ?? 'default';

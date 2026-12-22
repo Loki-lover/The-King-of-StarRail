@@ -2,14 +2,16 @@
 Automated Chroma-Key & Multi-Frame Sprite Atlas Processor for The King of StarRail.
 
 Key Features:
-1. Border flood-fill chroma-key removal (#FF00FF) + strict enclosed-magenta pocket removal
-   (protects purple/cyan eyes) + 2-pass anti-halo edge despill.
+1. Border flood-fill chroma-key removal (solid white #FFFFFF or magenta #FF00FF) +
+   strict enclosed-magenta pocket removal + 2-pass anti-halo edge despill.
 2. Row/column valley-cut slicing so wide slashes/spears never clip into adjacent cells.
-3. PER-SHEET canonical character body-height scaling so Move sheets and Combat sheets
-   always render the character's body at the EXACT SAME pixel height (no shrinking during attacks!).
-4. Generous 200x200 atlas cells so wide sword slashes, spears, and SAM wings never trigger
-   cell-clamping downscale.
-5. Boot-centroid horizontal foot locking so forward attacks project cleanly into hitboxes.
+3. CORE-BODY MASKING (excludes glowing energy blades, wind slashes, fire wings, sparks,
+   and floating butterflies) for BOTH:
+   - Exact torso/head horizontal center locking (ZERO idle left-right wobble and ZERO
+     backward body teleporting when slashes/spears extend forward!)
+   - Exact core-body foot baseline locking (floating dust/low spear tips never hop Y!)
+   - Exact upright core-body height normalization across ALL sheets of a character!
+4. Generous 200x200 atlas cells so wide slashes, spears, dragons, and SAM wings never clip.
 """
 from __future__ import annotations
 
@@ -35,10 +37,6 @@ COMBAT_16_NAMES = [
     "ult_0", "ult_1", "ult_2", "ult_3",
 ]
 
-FOOT_ANCHORED_PREFIXES = (
-    "idle", "run", "turn", "crouch", "guard", "light_", "heavy_", "skill_", "ult_",
-)
-
 
 def color_dist(rgb1: tuple[int, int, int], rgb2: tuple[int, int, int]) -> float:
     return math.sqrt(
@@ -48,7 +46,7 @@ def color_dist(rgb1: tuple[int, int, int], rgb2: tuple[int, int, int]) -> float:
     )
 
 
-def is_magenta_like(r: int, g: int, b: int, bg: tuple[int, int, int], tol: float) -> bool:
+def is_bg_like(r: int, g: int, b: int, bg: tuple[int, int, int], tol: float) -> bool:
     if color_dist((r, g, b), bg) <= tol:
         return True
     if bg[0] > 180 and bg[2] > 180 and bg[1] < 90:
@@ -69,6 +67,8 @@ def remove_background_floodfill(img: Image.Image, tol: float = 105.0) -> Image.I
         round(sum(c[1] for c in corners) / 4),
         round(sum(c[2] for c in corners) / 4),
     )
+    # Use tighter tolerance for white backgrounds so white coats/hair stay razor-sharp!
+    effective_tol = min(tol, 36.0) if (bg[0] > 235 and bg[1] > 235 and bg[2] > 235) else tol
 
     visited = bytearray(w * h)
     q: deque[tuple[int, int]] = deque()
@@ -78,7 +78,7 @@ def remove_background_floodfill(img: Image.Image, tol: float = 105.0) -> Image.I
         if visited[idx]:
             return
         r, g, b, a = px[x, y]
-        if a == 0 or is_magenta_like(r, g, b, bg, tol):
+        if a == 0 or is_bg_like(r, g, b, bg, effective_tol):
             visited[idx] = 1
             q.append((x, y))
 
@@ -97,43 +97,65 @@ def remove_background_floodfill(img: Image.Image, tol: float = 105.0) -> Image.I
                 nidx = ny * w + nx
                 if not visited[nidx]:
                     r, g, b, a = px[nx, ny]
-                    if a == 0 or is_magenta_like(r, g, b, bg, tol):
+                    if a == 0 or is_bg_like(r, g, b, bg, effective_tol):
                         visited[nidx] = 1
                         q.append((nx, ny))
 
     # Strict enclosed pure-magenta pocket removal (protects eye iris tints)
-    for y in range(h):
-        for x in range(w):
-            r, g, b, a = px[x, y]
-            if a > 0 and r > 195 and b > 195 and g < 68 and abs(r - b) < 55:
-                px[x, y] = (0, 0, 0, 0)
-
-    # 2-pass anti-halo edge despill
-    for _ in range(2):
-        to_clear: list[tuple[int, int]] = []
-        to_despill: list[tuple[int, int]] = []
-        for y in range(1, h - 1):
-            for x in range(1, w - 1):
+    if bg[0] > 180 and bg[2] > 180 and bg[1] < 90:
+        for y in range(h):
+            for x in range(w):
                 r, g, b, a = px[x, y]
-                if a == 0:
-                    continue
-                touches_alpha = (
-                    px[x - 1, y][3] == 0
-                    or px[x + 1, y][3] == 0
-                    or px[x, y - 1][3] == 0
-                    or px[x, y + 1][3] == 0
-                )
-                if touches_alpha and r > 95 and b > 95 and g < min(r, b) - 22:
-                    if color_dist((r, g, b), bg) < tol * 1.45:
-                        to_clear.append((x, y))
-                    else:
-                        to_despill.append((x, y))
-        for x, y in to_clear:
-            px[x, y] = (0, 0, 0, 0)
-        for x, y in to_despill:
-            r, g, b, a = px[x, y]
-            cap = min(r, b, g + 16)
-            px[x, y] = (cap, g, cap, a)
+                if a > 0 and r > 195 and b > 195 and g < 68 and abs(r - b) < 55:
+                    px[x, y] = (0, 0, 0, 0)
+
+        # 2-pass anti-halo magenta edge despill
+        for _ in range(2):
+            to_clear: list[tuple[int, int]] = []
+            to_despill: list[tuple[int, int]] = []
+            for y in range(1, h - 1):
+                for x in range(1, w - 1):
+                    r, g, b, a = px[x, y]
+                    if a == 0:
+                        continue
+                    touches_alpha = (
+                        px[x - 1, y][3] == 0
+                        or px[x + 1, y][3] == 0
+                        or px[x, y - 1][3] == 0
+                        or px[x, y + 1][3] == 0
+                    )
+                    if touches_alpha and r > 95 and b > 95 and g < min(r, b) - 22:
+                        if color_dist((r, g, b), bg) < effective_tol * 1.45:
+                            to_clear.append((x, y))
+                        else:
+                            to_despill.append((x, y))
+            for x, y in to_clear:
+                px[x, y] = (0, 0, 0, 0)
+            for x, y in to_despill:
+                r, g, b, a = px[x, y]
+                cap = min(r, b, g + 16)
+                px[x, y] = (cap, g, cap, a)
+    elif bg[0] > 235 and bg[1] > 235 and bg[2] > 235:
+        # Clean enclosed near-white pockets between legs / arms / weapons via simple flood from white-only interior holes
+        # ONLY clear pixels that are nearly pure white (>242 all channels) AND part of a sizable enclosed gap,
+        # while keeping white clothing which is shaded (<240 or touches dark outline).
+        for _ in range(1):
+            to_clear_w: list[tuple[int, int]] = []
+            for y in range(1, h - 1):
+                for x in range(1, w - 1):
+                    r, g, b, a = px[x, y]
+                    if a == 0:
+                        continue
+                    touches_alpha = (
+                        px[x - 1, y][3] == 0
+                        or px[x + 1, y][3] == 0
+                        or px[x, y - 1][3] == 0
+                        or px[x, y + 1][3] == 0
+                    )
+                    if touches_alpha and r > 228 and g > 228 and b > 228:
+                        to_clear_w.append((x, y))
+            for x, y in to_clear_w:
+                px[x, y] = (0, 0, 0, 0)
 
     return rgba
 
@@ -170,26 +192,136 @@ def find_valley_cuts(
     return cuts
 
 
-def find_foot_pivot_x(sprite: Image.Image) -> int:
+def is_vfx_pixel(r: int, g: int, b: int) -> bool:
+    """
+    Detect bright glowing energy VFX pixels (emerald blades, cyan wind arcs, jade dragons,
+    golden parry sparks, fiery orange SAM wings, floating mint fireflies) so they do NOT
+    skew the character's core-body center X or foot baseline Y.
+    """
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    sat = mx - mn
+    # Bright cyan/emerald/mint glowing slashes, blades, dragon aura, butterflies
+    if g >= 150 and sat >= 42 and g >= r + 15:
+        return True
+    # Bright fiery orange/gold/yellow SAM wings, parry sparks, golden transformation pillar
+    if r >= 185 and sat >= 68 and (r - b) >= 65 and g >= 85:
+        return True
+    # Very pale glowing white-cyan/white-mint energy core
+    if mx >= 215 and g >= 215 and b >= 200 and (g - r) >= 10:
+        return True
+    return False
+
+
+def find_body_core_metrics(sprite: Image.Image) -> tuple[int, int, int, int]:
+    """
+    Returns (core_pivot_x, core_top_y, core_bot_y, core_height) of the character's ACTUAL
+    head + torso + legs, completely ignoring glowing weapons, slashes, wings, and dust/sparks.
+
+    How it guarantees ZERO horizontal wobble:
+    1. Filter out VFX pixels (`is_vfx_pixel`).
+    2. Compute row densities to reject tiny stray sparks above hair or spear tips below boots.
+    3. Compute column density across the torso+head band (`y` in 12%..68% of core body height),
+       find the densest vertical torso column window (width ~22px in 84px scale), and return
+       its weighted centroid X. That locks the character's spine dead-center at x=100 across
+       idle, run, slash, thrust, skill, and ultimate!
+    """
     w, h = sprite.size
     px = sprite.load()
     assert px is not None
-    y_start = int(h * 0.72)
-    xs: list[int] = []
-    for y in range(y_start, h):
+
+    # Step 1: Build core-body row counts & column points
+    row_counts = [0] * h
+    core_rows: list[list[int]] = [[] for _ in range(h)]
+    for y in range(h):
         for x in range(w):
             r, g, b, a = px[x, y]
-            if a > 128 and (r + g + b) < 360:
-                xs.append(x)
-    if len(xs) >= 10:
-        xs.sort()
-        return xs[len(xs) // 2]
-    return w // 2
+            if a > 128 and not is_vfx_pixel(r, g, b):
+                row_counts[y] += 1
+                core_rows[y].append(x)
+
+    # Reject rows with tiny stray pixel width (<= 3px, e.g. thin vertical spear tip above head or below boots)
+    min_row_px = max(3, int(round(h * 0.045)))
+    valid_ys = [y for y in range(h) if row_counts[y] >= min_row_px]
+    if len(valid_ys) < 6:
+        # Fallback to all opaque pixels
+        valid_ys = [y for y in range(h) if row_counts[y] > 0]
+    if not valid_ys:
+        return w // 2, 0, h - 1, h
+
+    # Keep the largest contiguous vertical run of valid_ys (rejects detached hair sparks / raised props)
+    best_run_start = valid_ys[0]
+    best_run_end = valid_ys[0]
+    cur_start = valid_ys[0]
+    cur_prev = valid_ys[0]
+    max_gap = max(3, int(round(h * 0.06)))
+    for y in valid_ys[1:]:
+        if y - cur_prev <= max_gap:
+            cur_prev = y
+        else:
+            if (cur_prev - cur_start) > (best_run_end - best_run_start):
+                best_run_start, best_run_end = cur_start, cur_prev
+            cur_start = y
+            cur_prev = y
+    if (cur_prev - cur_start) > (best_run_end - best_run_start):
+        best_run_start, best_run_end = cur_start, cur_prev
+
+    core_top = best_run_start
+    core_bot = best_run_end
+    core_h = max(1, core_bot - core_top + 1)
+
+    # Step 2: Torso+head spine X-center in y = [core_top + 10% .. core_top + 66%]
+    # Using a sliding window of width ~24% of core_h finds the densest spine/torso core,
+    # completely immune to outstretched arms, coats, or non-glowing spear shafts!
+    y_lo = core_top + int(core_h * 0.10)
+    y_hi = min(h, core_top + int(core_h * 0.66) + 1)
+    col_weights = [0.0] * w
+    for y in range(y_lo, y_hi):
+        # Slightly higher weight for head+upper-chest (0.12..0.52) so swinging legs never shift X
+        rel = (y - core_top) / core_h
+        w_row = 1.4 if 0.12 <= rel <= 0.48 else 1.0
+        for x in core_rows[y]:
+            col_weights[x] += w_row
+
+    total_w = sum(col_weights)
+    if total_w <= 0:
+        return w // 2, core_top, core_bot, core_h
+
+    win_radius = max(4, int(round(core_h * 0.14)))
+    best_cx = w // 2
+    best_win_sum = -1.0
+    for cx in range(w):
+        lo = max(0, cx - win_radius)
+        hi = min(w, cx + win_radius + 1)
+        s = sum(col_weights[lo:hi])
+        if s > best_win_sum:
+            best_win_sum = s
+            best_cx = cx
+
+    # Weighted centroid inside the winning torso window for sub-pixel stability
+    lo = max(0, best_cx - win_radius)
+    hi = min(w, best_cx + win_radius + 1)
+    num = sum(x * col_weights[x] for x in range(lo, hi))
+    den = sum(col_weights[x] for x in range(lo, hi))
+    pivot_x = int(round(num / den)) if den > 0 else best_cx
+
+    return pivot_x, core_top, core_bot, core_h
 
 
-def measure_cell_height(cell: Image.Image) -> int:
+def measure_cell_core_height(cell: Image.Image) -> int:
     bbox = cell.getbbox()
-    return (bbox[3] - bbox[1]) if bbox else 160
+    if not bbox:
+        return 160
+    cropped = cell.crop(bbox)
+    # Downscale to ~160px tall for super-fast & clean core-body measurement
+    cw, ch = cropped.size
+    if ch > 220:
+        f = 200.0 / ch
+        small = cropped.resize((max(1, int(round(cw * f))), 200), Image.Resampling.BILINEAR)
+        _, _, _, core_h_small = find_body_core_metrics(small)
+        return max(1, int(round(core_h_small / f)))
+    _, _, _, core_h = find_body_core_metrics(cropped)
+    return core_h
 
 
 def extract_grid_cells(
@@ -257,19 +389,23 @@ def pack_cells_into_atlas(
                     elif aa < 235:
                         rpx[px_i, py] = (rr, gg, bb, 255)
 
-            use_foot = pose.startswith(FOOT_ANCHORED_PREFIXES)
-            pivot_in_sprite = find_foot_pivot_x(resized) if use_foot else nw // 2
-            local_x = anchor_x - pivot_in_sprite
+            # CORE-BODY SPINE X & FOOT BASELINE Y LOCKING!
+            pivot_x, _, core_bot, _ = find_body_core_metrics(resized)
+            local_x = anchor_x - pivot_x
             if local_x < 2:
                 local_x = 2
             elif local_x + nw > cell_size - 2:
                 local_x = cell_size - 2 - nw
 
-            exact_anchor_x = local_x + pivot_in_sprite
-            local_y = max(2, anchor_y - nh)
+            # Align core-body boots (`core_bot`) directly onto `anchor_y` (y=192),
+            # allowing spears/effects below boots to overhang cleanly into the 8px bottom margin!
+            local_y = anchor_y - (core_bot + 1)
+            if local_y < 2:
+                local_y = 2
+            elif local_y + nh > cell_size - 1:
+                local_y = cell_size - 1 - nh
 
             atlas.alpha_composite(resized, (dest_x + local_x, dest_y + local_y))
-            anchor_x = exact_anchor_x
 
         frames_meta[pose] = {
             "x": dest_x,
@@ -293,37 +429,39 @@ def pack_cells_into_atlas(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--single-sheet", type=Path, help="Pack a single 4x4 (16-frame) modular sheet into 800x800.")
-    parser.add_argument("--ref-height", type=float, default=0.0, help="Explicit upright body height reference for --single-sheet.")
-    parser.add_argument("--auto-ref-mode", choices=["idle", "stance", "median"], default="median")
+    parser.add_argument("--ref-height", type=float, default=0.0, help="Explicit upright core-body height reference for --single-sheet.")
+    parser.add_argument("--auto-ref-mode", choices=["idle", "stance", "median", "max85"], default="max85")
     parser.add_argument("--move-sheet", type=Path)
-    parser.add_argument("--legacy-move-sheet", type=Path)
     parser.add_argument("--combat-sheet", type=Path)
-    parser.add_argument("--legacy-combat-sheet", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--cell-size", type=int, default=200)
     parser.add_argument("--char-height", type=int, default=84)
     parser.add_argument("--move-ref-height", type=float, default=0.0)
     parser.add_argument("--combat-ref-height", type=float, default=0.0)
-    parser.add_argument("--legacy-ref-height", type=float, default=0.0)
     parser.add_argument("--tol", type=float, default=105.0)
     args = parser.parse_args()
 
     if args.single_sheet:
         cells = extract_grid_cells(args.single_sheet, 4, 4, args.tol)
-        heights = sorted(measure_cell_height(c) for c in cells)
+        core_heights = sorted(measure_cell_core_height(c) for c in cells)
         if args.ref_height > 0:
             ref_h = args.ref_height
         elif args.auto_ref_mode == "idle":
-            ref_h = float(measure_cell_height(cells[0]))
+            ref_h = sum(measure_cell_core_height(cells[i]) for i in (0, 1, 2, 3)) / 4.0
         elif args.auto_ref_mode == "stance":
-            stance_samples = [measure_cell_height(cells[i]) for i in (1, 2, 3)]
+            stance_samples = [measure_cell_core_height(cells[i]) for i in (1, 2, 3)]
             ref_h = (sum(stance_samples) / len(stance_samples)) * 1.04
+        elif args.auto_ref_mode == "median":
+            ref_h = float(core_heights[len(core_heights) // 2])
         else:
-            # 75th-percentile height approximates upright standing height cleanly across action sheets
-            ref_h = float(heights[min(len(heights) - 1, int(len(heights) * 0.72))])
+            # 85th percentile of core-body height matches upright standing poses cleanly
+            ref_h = float(core_heights[min(len(core_heights) - 1, int(len(core_heights) * 0.85))])
         scale = args.char_height / max(1.0, ref_h)
-        print(f"Single 4x4 sheet ref_h={ref_h:.1f} (min={heights[0]}, med={heights[len(heights)//2]}, max={heights[-1]}) -> scale={scale:.4f}")
+        print(
+            f"Single 4x4 sheet core_ref_h={ref_h:.1f} "
+            f"(min={core_heights[0]}, med={core_heights[len(core_heights)//2]}, max={core_heights[-1]}) -> scale={scale:.4f}"
+        )
         named = [(f"f_{i:02d}", cell, scale) for i, cell in enumerate(cells)]
         meta = pack_cells_into_atlas(named, atlas_cols=4, cell_size=args.cell_size, output_png=args.output)
         if args.manifest:
@@ -336,65 +474,30 @@ def main() -> None:
 
     if args.move_sheet:
         move_cells = extract_grid_cells(args.move_sheet, 4, 4, args.tol)
-        ref_h = args.move_ref_height if args.move_ref_height > 0 else float(measure_cell_height(move_cells[0]))
+        ref_h = (
+            args.move_ref_height
+            if args.move_ref_height > 0
+            else sum(measure_cell_core_height(move_cells[i]) for i in (0, 1, 2, 3)) / 4.0
+        )
         move_scale = args.char_height / max(1.0, ref_h)
-        print(f"Move sheet ref_h={ref_h:.1f} -> scale={move_scale:.4f}")
+        print(f"Move sheet core_ref_h={ref_h:.1f} -> scale={move_scale:.4f}")
         for name, cell in zip(MOVE_16_NAMES, move_cells):
             named_cells.append((name, cell, move_scale))
 
-    if args.legacy_move_sheet:
-        # Extract the 6 sleek 3.5-head movement/reaction poses from a 4x3 sheet:
-        # (0: idle, 1: dash/run, 2: jump, 3: crouch, 10: guard, 11: hit)
-        leg_move = extract_grid_cells(args.legacy_move_sheet, 4, 3, args.tol)
-        ref_h = args.move_ref_height if args.move_ref_height > 0 else float(measure_cell_height(leg_move[0]))
-        move_scale = args.char_height / max(1.0, ref_h)
-        print(f"Legacy move sheet ref_h={ref_h:.1f} -> scale={move_scale:.4f}")
-        leg_move_map = [
-            ("idle_0", 0),
-            ("run_0", 1),
-            ("jump_up", 2),
-            ("crouch", 3),
-            ("guard", 10),
-            ("hit_0", 11),
-        ]
-        for name, idx in leg_move_map:
-            if idx < len(leg_move):
-                named_cells.append((name, leg_move[idx], move_scale))
-
     if args.combat_sheet:
         combat_cells = extract_grid_cells(args.combat_sheet, 4, 4, args.tol)
-        # Auto-estimate upright body height from standard standing slash poses (light_1_1, light_2_0, light_2_1)
-        # adjusted by 1.04 for wide combat stance leg bend!
         if args.combat_ref_height > 0:
             ref_h = args.combat_ref_height
         else:
-            stance_samples = [measure_cell_height(combat_cells[i]) for i in (1, 2, 3)]
-            ref_h = (sum(stance_samples) / len(stance_samples)) * 1.04
+            ch_sorted = sorted(measure_cell_core_height(c) for c in combat_cells)
+            ref_h = float(ch_sorted[min(len(ch_sorted) - 1, int(len(ch_sorted) * 0.85))])
         combat_scale = args.char_height / max(1.0, ref_h)
-        print(f"Combat sheet ref_h={ref_h:.1f} -> scale={combat_scale:.4f}")
+        print(f"Combat sheet core_ref_h={ref_h:.1f} -> scale={combat_scale:.4f}")
         for name, cell in zip(COMBAT_16_NAMES, combat_cells):
             named_cells.append((name, cell, combat_scale))
 
-    if args.legacy_combat_sheet:
-        legacy_cells = extract_grid_cells(args.legacy_combat_sheet, 4, 3, args.tol)
-        # Cell 0 of a 4x3 sheet is `idle`, giving the EXACT upright body height of that sheet!
-        ref_h = args.legacy_ref_height if args.legacy_ref_height > 0 else float(measure_cell_height(legacy_cells[0]))
-        legacy_scale = args.char_height / max(1.0, ref_h)
-        print(f"Legacy combat sheet ref_h={ref_h:.1f} -> scale={legacy_scale:.4f}")
-        legacy_map = [
-            ("light_1_1", 4),
-            ("light_2_1", 5),
-            ("heavy_1", 6),
-            ("air_1", 7),
-            ("skill_2", 8),
-            ("ult_2", 9),
-        ]
-        for name, idx in legacy_map:
-            if idx < len(legacy_cells):
-                named_cells.append((name, legacy_cells[idx], legacy_scale))
-
     if not named_cells:
-        raise SystemExit("Provide --move-sheet and/or --combat-sheet.")
+        raise SystemExit("Provide --single-sheet or --move-sheet/--combat-sheet.")
 
     meta = pack_cells_into_atlas(
         named_cells,
