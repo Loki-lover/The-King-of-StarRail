@@ -800,11 +800,21 @@ export class VersusSelectOverlay {
           <img class="kof-stage-hero-img" src="${curStage.backgroundUrl}" alt="${curStage.name}" />
           <div class="kof-stage-hero-scrim"></div>
           <div class="kof-stage-plat-badges">
-            <span>✦ 3× 超大地图 (2160px)</span>
-            <span>${curStage.platformCount ?? 8} 建筑地形 · ${curStage.bouncePadCount ?? 2} 跃迁点</span>
-            <span>阶梯通行 / ↓+格挡下穿</span>
+            ${
+              curStage.stageDef?.renderMode === 'illustrated'
+                ? `
+                  <span>✦ BVN 无缝手绘全景舞台</span>
+                  <span>建筑屋檐 / 阳台 / 车顶 / 天桥自然落脚</span>
+                  <span>↓+格挡 / ↓↓ 下穿</span>
+                `
+                : `
+                  <span>✦ 3× 超大地图 (${curStage.stageDef ? Math.round(fromFixed(curStage.stageDef.width)) : 2160}px)</span>
+                  <span>${curStage.platformCount ?? 8} 建筑地形 · ${curStage.bouncePadCount ?? 2} 跃迁点</span>
+                  <span>阶梯通行 / ↓+格挡下穿</span>
+                `
+            }
           </div>
-          ${curStage.stageDef ? this.renderTerrainBlueprintSvg(curStage.stageDef) : ''}
+          ${curStage.stageDef && curStage.stageDef.renderMode !== 'illustrated' ? this.renderTerrainBlueprintSvg(curStage.stageDef) : ''}
           <div class="kof-stage-hero-meta">
             <small>${curStage.englishName}</small>
             <strong>${curStage.name}</strong>

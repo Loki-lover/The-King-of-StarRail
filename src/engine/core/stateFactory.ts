@@ -1,4 +1,5 @@
 import type { FighterDef } from '../types/fighter';
+import { getStageGroundY, type StageDef } from '../types/stage';
 import type {
   FighterState,
   GameState,
@@ -22,6 +23,7 @@ import {
 export interface CreateMatchOptions {
   seed?: number;
   stageId?: string;
+  stage?: StageDef;
   trainingMode?: boolean;
   skipIntro?: boolean;
 }
@@ -54,15 +56,20 @@ export function createFighterState(
   def: FighterDef,
   roundsWon = 0,
   carryEnergy = 0,
+  stage?: StageDef,
 ): FighterState {
   const inputHistory = new Array<number>(INPUT_HISTORY_LENGTH).fill(0);
-  const spawnX = playerIndex === 0 ? P1_SPAWN_X : P2_SPAWN_X;
+  const spawnX =
+    playerIndex === 0
+      ? (stage?.spawnP1X ?? (stage ? Math.trunc(stage.width / 2) - 130000 : P1_SPAWN_X))
+      : (stage?.spawnP2X ?? (stage ? Math.trunc(stage.width / 2) + 130000 : P2_SPAWN_X));
+  const spawnY = getStageGroundY(stage, spawnX);
   const facing: 1 | -1 = playerIndex === 0 ? 1 : -1;
   return {
     playerIndex,
     fighterId: def.id,
     x: spawnX,
-    y: 0,
+    y: spawnY,
     vx: 0,
     vy: 0,
     facing,
@@ -138,8 +145,8 @@ export function createInitialGameState(
     winner: -1,
     nextProjectileId: 1,
     fighters: [
-      createFighterState(0, p1Def, 0, trainingMode ? 100 : 0),
-      createFighterState(1, p2Def, 0, trainingMode ? 100 : 0),
+      createFighterState(0, p1Def, 0, trainingMode ? 100 : 0, options.stage),
+      createFighterState(1, p2Def, 0, trainingMode ? 100 : 0, options.stage),
     ],
     projectiles: [],
   };
@@ -149,6 +156,7 @@ export function resetRoundState(
   state: GameState,
   p1Def: FighterDef,
   p2Def: FighterDef,
+  stage?: StageDef,
 ): void {
   const f0 = state.fighters[0];
   const f1 = state.fighters[1];
@@ -166,8 +174,8 @@ export function resetRoundState(
   state.parryFlashY = 0;
   state.projectiles = [];
   state.fighters = [
-    createFighterState(0, p1Def, f0.roundsWon, Math.min(50, f0.energy)),
-    createFighterState(1, p2Def, f1.roundsWon, Math.min(50, f1.energy)),
+    createFighterState(0, p1Def, f0.roundsWon, Math.min(50, f0.energy), stage),
+    createFighterState(1, p2Def, f1.roundsWon, Math.min(50, f1.energy), stage),
   ];
 }
 

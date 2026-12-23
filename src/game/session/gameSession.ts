@@ -8,7 +8,7 @@ import type { FrameInput } from '@engine/types/input';
 import type { RollbackStats } from '@engine/types/netcode';
 import type { GameState, SimEvent } from '@engine/types/state';
 import { FIGHTER_ROSTER, getFighterDef } from '@game/data/roster';
-import { STAGE_MAP } from '@game/data/stages';
+import { getStageDef, STAGE_MAP } from '@game/data/stages';
 
 export type PlayMode = '2p' | 'cpu' | 'training';
 
@@ -98,6 +98,7 @@ export class GameSession {
     const initial = createInitialGameState(p1Def, p2Def, {
       seed: this.seed,
       stageId: this.stageId,
+      stage: getStageDef(this.stageId),
       trainingMode: this.mode === 'training',
       skipIntro: this.mode === 'training',
     });

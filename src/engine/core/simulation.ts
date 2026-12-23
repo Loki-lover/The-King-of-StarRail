@@ -17,6 +17,8 @@ import {
   getFighterHurtbox,
   getProjectileHitbox,
   getPuppetHurtbox,
+  getStageMaxX,
+  getStageMinX,
   resolvePushboxes,
 } from './collision';
 import {
@@ -198,8 +200,10 @@ function triggerPuppetSwap(
   puppet.swapToY = oldPy + toFixed(42);
   puppet.swapBeamFrames = 12;
 
-  // Swap positions cleanly (respecting stepped ground terraces!)
-  fighter.x = fpClamp(oldPx, STAGE_MIN_X, STAGE_MAX_X);
+  // Swap positions cleanly (respecting stage width & stepped ground terraces!)
+  const minX = getStageMinX(stage);
+  const maxX = getStageMaxX(stage);
+  fighter.x = fpClamp(oldPx, minX, maxX);
   const swapGroundY = getStageGroundY(stage, fighter.x);
   if (oldPy <= swapGroundY + toFixed(28)) {
     fighter.y = swapGroundY;
@@ -216,7 +220,7 @@ function triggerPuppetSwap(
   fighter.facing = (opponent.x >= fighter.x ? 1 : -1) as 1 | -1;
   fighter.invincibleFrames = Math.max(fighter.invincibleFrames, 14); // ~0.23s swap invincibility!
 
-  puppet.x = fpClamp(oldFx, STAGE_MIN_X, STAGE_MAX_X);
+  puppet.x = fpClamp(oldFx, minX, maxX);
   const puppetGroundY = getStageGroundY(stage, puppet.x);
   puppet.y = Math.max(puppetGroundY + PUPPET_MIN_Y, oldFy + toFixed(16));
   puppet.vx = 0;
@@ -383,15 +387,17 @@ function stepPuppet(
     }
   }
 
-  // Integrate Garmentmaker position and enforce half-screen operating radius from Aglaea!
+  // Integrate Garmentmaker position and enforce stage wall & operating radius from Aglaea!
+  const minX = getStageMinX(stage);
+  const maxX = getStageMaxX(stage);
   puppet.x += puppet.vx;
   puppet.y += puppet.vy;
-  const maxRight = Math.min(STAGE_MAX_X, fighter.x + PUPPET_MAX_RADIUS);
-  const maxLeft = Math.max(STAGE_MIN_X, fighter.x - PUPPET_MAX_RADIUS);
+  const maxRight = Math.min(maxX, fighter.x + PUPPET_MAX_RADIUS);
+  const maxLeft = Math.max(minX, fighter.x - PUPPET_MAX_RADIUS);
   if (puppet.action !== 'ult' && puppet.action !== 'coop') {
     puppet.x = fpClamp(puppet.x, maxLeft, maxRight);
   } else {
-    puppet.x = fpClamp(puppet.x, STAGE_MIN_X, STAGE_MAX_X);
+    puppet.x = fpClamp(puppet.x, minX, maxX);
   }
   const pGroundY = getStageGroundY(stage, puppet.x);
   puppet.y = fpClamp(puppet.y, pGroundY + PUPPET_MIN_Y, pGroundY + PUPPET_MAX_Y);
@@ -1327,7 +1333,7 @@ function stepFighterPhysics(
 
   fighter.x += fighter.vx;
   fighter.y += fighter.vy;
-  fighter.x = fpClamp(fighter.x, STAGE_MIN_X, STAGE_MAX_X);
+  fighter.x = fpClamp(fighter.x, getStageMinX(stage), getStageMaxX(stage));
 
   const groundY = getStageGroundY(stage, fighter.x);
 
@@ -1486,6 +1492,8 @@ function stepFighterPhysics(
 
 function stepProjectiles(state: GameState, stage: StageDef | undefined): void {
   const remaining: ProjectileState[] = [];
+  const minX = getStageMinX(stage);
+  const maxX = getStageMaxX(stage);
   for (const p of state.projectiles) {
     p.x += p.vx;
     p.y += p.vy;
@@ -1496,8 +1504,8 @@ function stepProjectiles(state: GameState, stage: StageDef | undefined): void {
     if (
       p.lifetime > 0 &&
       p.hitsRemaining > 0 &&
-      p.x >= STAGE_MIN_X - toFixed(60) &&
-      p.x <= STAGE_MAX_X + toFixed(60) &&
+      p.x >= minX - toFixed(60) &&
+      p.x <= maxX + toFixed(60) &&
       p.y >= projGround - toFixed(28)
     ) {
       remaining.push(p);
@@ -2322,7 +2330,7 @@ export function stepSimulation(
       f1.actionFrame += 1;
       stepFighterPhysics(f0, def0, stage, events);
       stepFighterPhysics(f1, def1, stage, events);
-      resolvePushboxes(f0, def0, f1, def1);
+      resolvePushboxes(f0, def0, f1, def1, stage);
       if (f0.grounded && f0.standingPlatformId === null) f0.y = getStageGroundY(stage, f0.x);
       if (f1.grounded && f1.standingPlatformId === null) f1.y = getStageGroundY(stage, f1.x);
     }
@@ -2335,7 +2343,7 @@ export function stepSimulation(
         state.phase = 'match_over';
         state.winner = 1;
       } else {
-        resetRoundState(state, def0, def1);
+        resetRoundState(state, def0, def1, stage);
       }
     }
     return events;
@@ -2361,7 +2369,7 @@ export function stepSimulation(
   stepFighterPhysics(f0, def0, stage, events);
   stepFighterPhysics(f1, def1, stage, events);
   if (!isPassThroughActive(f0, def0) && !isPassThroughActive(f1, def1)) {
-    resolvePushboxes(f0, def0, f1, def1);
+    resolvePushboxes(f0, def0, f1, def1, stage);
     if (f0.grounded && f0.standingPlatformId === null) f0.y = getStageGroundY(stage, f0.x);
     if (f1.grounded && f1.standingPlatformId === null) f1.y = getStageGroundY(stage, f1.x);
   }

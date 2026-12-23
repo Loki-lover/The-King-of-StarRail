@@ -481,13 +481,15 @@ export class HudRenderer {
       ctx.stroke();
     }
 
-    // Mini architectural platforms
-    ctx.fillStyle = stage.secondaryColor;
-    for (const p of stage.platforms) {
-      const px = toMx(fromFixed(p.x));
-      const pw = Math.max(3, (fromFixed(p.width) / worldW) * (mapW - 8));
-      const py = toMy(fromFixed(p.y));
-      ctx.fillRect(px, py, pw, 1.5);
+    // Mini architectural platforms (hidden on pure illustrated stages so ledges aren't spoiled!)
+    if (stage.renderMode !== 'illustrated') {
+      ctx.fillStyle = stage.secondaryColor;
+      for (const p of stage.platforms) {
+        const px = toMx(fromFixed(p.x));
+        const pw = Math.max(3, (fromFixed(p.width) / worldW) * (mapW - 8));
+        const py = toMy(fromFixed(p.y));
+        ctx.fillRect(px, py, pw, 1.5);
+      }
     }
 
     // Mini bounce pad markers

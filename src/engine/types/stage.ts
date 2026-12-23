@@ -12,6 +12,7 @@ export interface GroundPoint {
 }
 
 export type PlatformKind =
+  | 'invisible_ledge'
   | 'penacony_arch_bridge'
   | 'penacony_balcony'
   | 'penacony_marquee'
@@ -74,21 +75,26 @@ export interface StageDef {
   name: string;
   englishName: string;
   subtitle: string;
-  /** Unobstructed panoramic pixel-art far sky / cosmic vista backdrop. */
+  /** Rendering mode: 'illustrated' renders pure hand-painted background art with invisible aligned ledges; 'procedural' overlays parallax terrain. */
+  renderMode: 'illustrated' | 'procedural';
+  /** Unobstructed panoramic pixel-art stage artwork or far sky backdrop. */
   backgroundUrl: string;
-  /** World width in Fixed units (2160px = 3x original 720px arena!). */
+  /** World width in Fixed units. */
   width: Fixed;
-  /** World vertical height in pixels (520px for multi-story architectural combat). */
+  /** World vertical height in pixels. */
   height: number;
   /** Y coordinate of base floor (`y === 0`) inside the world height coordinate space. */
   floorImageY: number;
-  /** Piecewise-linear ground terrain contour (elevated terraces + walkable stairs/ramps). */
+  /** Optional stage-specific P1/P2 spawn X in Fixed units (defaults to stage center ±130px). */
+  spawnP1X?: Fixed;
+  spawnP2X?: Fixed;
+  /** Piecewise-linear ground terrain contour (flat or stepped plazas + walkable stairs/ramps). */
   groundProfile: readonly GroundPoint[];
   /** Multi-tier architectural platforms matching the stage theme. */
   platforms: readonly PlatformDef[];
   /** Thematic bounce pads (Dream Bubbles / Anti-Grav Jump Pads). */
   bouncePads: readonly BouncePadDef[];
-  /** Three named architectural zones (West / Central / East). */
+  /** Named architectural zones across the stage. */
   zones: readonly StageZoneDef[];
   platformStyle: 'penacony_gold' | 'herta_holo';
   accentColor: string;

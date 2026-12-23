@@ -539,6 +539,9 @@ function drawArchitecturalPlatform(
 
   ctx.save();
   switch (plat.kind) {
+    case 'invisible_ledge':
+      break;
+
     case 'penacony_arch_bridge': {
       // Twin fluted Art-Deco brass columns descending all the way to the boulevard!
       const colW = 10;

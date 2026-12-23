@@ -1,8 +1,18 @@
-import { type AABB, aabbIntersects, fpClamp, fpMax, fpMin } from '../math/fixed';
+import { type AABB, aabbIntersects, fpClamp, fpMax, fpMin, toFixed } from '../math/fixed';
 import type { BoxDef, FighterDef } from '../types/fighter';
+import type { StageDef } from '../types/stage';
 import type { FighterState, ProjectileState, PuppetState } from '../types/state';
-import { toFixed } from '../math/fixed';
 import { MAX_FIGHTER_SEPARATION, STAGE_MAX_X, STAGE_MIN_X } from './constants';
+
+const STAGE_WALL_MARGIN = toFixed(44);
+
+export function getStageMinX(stage?: StageDef): number {
+  return stage ? STAGE_WALL_MARGIN : STAGE_MIN_X;
+}
+
+export function getStageMaxX(stage?: StageDef): number {
+  return stage ? stage.width - STAGE_WALL_MARGIN : STAGE_MAX_X;
+}
 
 /**
  * Projects a fighter-local BoxDef into world AABB coordinates, mirroring offsetX when facing left.
@@ -79,7 +89,10 @@ export function resolvePushboxes(
   def0: FighterDef,
   f1: FighterState,
   def1: FighterDef,
+  stage?: StageDef,
 ): void {
+  const minX = getStageMinX(stage);
+  const maxX = getStageMaxX(stage);
   const p0 = getFighterPushbox(f0, def0);
   const p1 = getFighterPushbox(f1, def1);
 
@@ -101,31 +114,31 @@ export function resolvePushboxes(
       }
 
       // If one fighter hits the stage wall, transfer remaining push to the other fighter.
-      if (f0.x < STAGE_MIN_X) {
-        const excess = STAGE_MIN_X - f0.x;
-        f0.x = STAGE_MIN_X;
+      if (f0.x < minX) {
+        const excess = minX - f0.x;
+        f0.x = minX;
         f1.x += excess;
-      } else if (f0.x > STAGE_MAX_X) {
-        const excess = f0.x - STAGE_MAX_X;
-        f0.x = STAGE_MAX_X;
+      } else if (f0.x > maxX) {
+        const excess = f0.x - maxX;
+        f0.x = maxX;
         f1.x -= excess;
       }
 
-      if (f1.x < STAGE_MIN_X) {
-        const excess = STAGE_MIN_X - f1.x;
-        f1.x = STAGE_MIN_X;
+      if (f1.x < minX) {
+        const excess = minX - f1.x;
+        f1.x = minX;
         f0.x += excess;
-      } else if (f1.x > STAGE_MAX_X) {
-        const excess = f1.x - STAGE_MAX_X;
-        f1.x = STAGE_MAX_X;
+      } else if (f1.x > maxX) {
+        const excess = f1.x - maxX;
+        f1.x = maxX;
         f0.x -= excess;
       }
     }
   }
 
   // Clamp both fighters to stage walls.
-  f0.x = fpClamp(f0.x, STAGE_MIN_X, STAGE_MAX_X);
-  f1.x = fpClamp(f1.x, STAGE_MIN_X, STAGE_MAX_X);
+  f0.x = fpClamp(f0.x, minX, maxX);
+  f1.x = fpClamp(f1.x, minX, maxX);
 
   // Enforce maximum horizontal separation so fighters never leave the fighting camera.
   const dist = f1.x - f0.x;
