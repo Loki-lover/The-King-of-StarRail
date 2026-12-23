@@ -192,4 +192,34 @@ export class SynthAudio {
     this.playTone(220, 40, 0.45, 'sawtooth', 0.16);
     this.playTone(140, 32, 0.5, 'sine', 0.18, 0.06);
   }
+
+  // --- KOF / BVN Arcade Select Screen UI SFX ---
+  playUiMove(): void {
+    if (this.muted) return;
+    this.unlock();
+    this.playTone(680, 920, 0.045, 'square', 0.045);
+  }
+
+  playUiConfirm(): void {
+    if (this.muted) return;
+    this.unlock();
+    this.playTone(520, 1040, 0.08, 'triangle', 0.085);
+    this.playTone(780, 1560, 0.11, 'sine', 0.07, 0.04);
+    this.playNoise(0.05, 0.07, 1400);
+  }
+
+  playUiCancel(): void {
+    if (this.muted) return;
+    this.unlock();
+    this.playTone(440, 220, 0.07, 'square', 0.05);
+  }
+
+  playUiFight(): void {
+    if (this.muted) return;
+    this.unlock();
+    this.playTone(330, 660, 0.14, 'sawtooth', 0.08, 0);
+    this.playTone(495, 990, 0.16, 'triangle', 0.09, 0.05);
+    this.playTone(660, 1320, 0.22, 'sine', 0.1, 0.1);
+    this.playNoise(0.14, 0.12, 900);
+  }
 }

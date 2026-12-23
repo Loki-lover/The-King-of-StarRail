@@ -1,0 +1,978 @@
+import type { SynthAudio } from '@audio/synthAudio';
+import type { ElementType, FighterDef, PathType } from '@engine/types/fighter';
+import { FIGHTER_LIST } from '@game/data/roster';
+import { STAGE_LIST } from '@game/data/stages';
+import type { PlayMode } from '@game/session/gameSession';
+import type { SpriteRegistry } from '@render/spriteRegistry';
+
+type SelectPhase = 'character' | 'stage';
+
+interface RosterSlot {
+  kind: 'fighter' | 'random' | 'soon';
+  id: string;
+  label: string;
+  sub: string;
+  portraitUrl?: string;
+  fighter?: FighterDef;
+}
+
+interface StageSlot {
+  kind: 'stage' | 'random';
+  id: string;
+  name: string;
+  subtitle: string;
+  englishName: string;
+  backgroundUrl?: string;
+  platformCount?: number;
+  accentColor: string;
+}
+
+export interface VersusSelectCallbacks {
+  onConfirm: (p1Id: string, p2Id: string, stageId: string) => void;
+  onClose: () => void;
+}
+
+const ELEMENT_LABEL: Record<ElementType, { text: string; color: string }> = {
+  fire: { text: '火', color: '#ff6b35' },
+  wind: { text: '风', color: '#34d399' },
+  physical: { text: '物理', color: '#cbd5e1' },
+  ice: { text: '冰', color: '#60a5fa' },
+  lightning: { text: '雷', color: '#facc15' },
+  quantum: { text: '量子', color: '#818cf8' },
+  imaginary: { text: '虚数', color: '#fbbf24' },
+};
+
+const PATH_LABEL: Record<PathType, string> = {
+  destruction: '毁灭',
+  hunt: '巡猎',
+  erudition: '智识',
+  harmony: '同谐',
+  nihility: '虚无',
+  preservation: '存护',
+  abundance: '丰饶',
+  remembrance: '记忆',
+};
+
+const FIGHTER_STYLE_META: Record<
+  string,
+  { tag: string; atk: number; spd: number; tech: number; specialTip: string }
+> = {
+  firefly: {
+    tag: '双剑燃爆 · 机甲红翼',
+    atk: 92,
+    spd: 82,
+    tech: 74,
+    specialTip: '终结技展开赤红机甲光翼，强化战技发射青芯赤焰剑气波',
+  },
+  danheng: {
+    tag: '云骑枪术 · 疾雨连刺',
+    atk: 80,
+    spd: 90,
+    tech: 84,
+    specialTip: '中距离长枪牵制，疾雨多段穿刺衔接翡翠风刃与龙影光柱',
+  },
+  aglaea: {
+    tag: '提线人偶 · 金丝换位',
+    atk: 78,
+    spd: 88,
+    tech: 96,
+    specialTip: '3点唤灵衣匠(500血霸体)，长按重击操偶、点按无敌换位穿刺',
+  },
+};
+
+const MODE_BADGE: Record<PlayMode, string> = {
+  '2p': '2P VERSUS · 双人对战',
+  cpu: '1P vs CPU · 街机挑战',
+  training: 'TRAINING · 自由练习',
+};
+
+/**
+ * KOF / Bleach vs Naruto (拳皇 / 死神VS火影) inspired Arcade Character & Stage Select Screen:
+ * - Phase 1 (CHARACTER SELECT): Dual live-animated 12 FPS pixel sprite showcases (P1 left, P2 right)
+ *   flanking a shared portrait roster grid with simultaneous P1 (cyan) & P2 (crimson) cursors,
+ *   Random slot, lock-in victory flourish, and keyboard + mouse support.
+ * - Phase 2 (STAGE SELECT): Big 16:9 pixel-stage showcase with interactive platform-tier preview,
+ *   P1 vs P2 matchup bar, bottom arcade filmstrip, and Random stage option.
+ */
+export class VersusSelectOverlay {
+  private readonly root: HTMLElement;
+  private readonly sprites: SpriteRegistry;
+  private readonly audio: SynthAudio;
+  private readonly callbacks: VersusSelectCallbacks;
+
+  private openState = false;
+  private phase: SelectPhase = 'character';
+  private mode: PlayMode = '2p';
+
+  private rosterSlots: RosterSlot[] = [];
+  private stageSlots: StageSlot[] = [];
+
+  private p1Cursor = 0;
+  private p2Cursor = 1;
+  private p1Locked = false;
+  private p2Locked = false;
+  private p1FighterId = 'firefly';
+  private p2FighterId = 'danheng';
+
+  private stageCursor = 0;
+  private animTick = 0;
+  private p1LockFlashTick = 0;
+  private p2LockFlashTick = 0;
+  private accumMs = 0;
+
+  private p1Canvas: HTMLCanvasElement | null = null;
+  private p2Canvas: HTMLCanvasElement | null = null;
+
+  constructor(
+    root: HTMLElement,
+    sprites: SpriteRegistry,
+    audio: SynthAudio,
+    callbacks: VersusSelectCallbacks,
+  ) {
+    this.root = root;
+    this.sprites = sprites;
+    this.audio = audio;
+    this.callbacks = callbacks;
+    this.buildSlots();
+  }
+
+  private buildSlots(): void {
+    const playable: RosterSlot[] = FIGHTER_LIST.map((f) => ({
+      kind: 'fighter',
+      id: f.id,
+      label: f.name,
+      sub: f.englishName,
+      portraitUrl: `./assets/portraits/${f.id}.png`,
+      fighter: f,
+    }));
+
+    this.rosterSlots = [
+      ...playable,
+      {
+        kind: 'random',
+        id: 'random',
+        label: '随机',
+        sub: 'RANDOM',
+      },
+      {
+        kind: 'soon',
+        id: 'feiying_soon',
+        label: '绯英',
+        sub: 'COMING SOON',
+      },
+    ];
+
+    this.stageSlots = [
+      ...STAGE_LIST.map((s) => ({
+        kind: 'stage' as const,
+        id: s.id,
+        name: s.name,
+        subtitle: s.subtitle,
+        englishName: s.englishName,
+        backgroundUrl: s.backgroundUrl,
+        platformCount: s.platforms.length,
+        accentColor: s.accentColor,
+      })),
+      {
+        kind: 'random' as const,
+        id: 'random_stage',
+        name: '随机舞台 · RANDOM',
+        subtitle: '进入战斗时随机抽取一个跃层竞技舞台',
+        englishName: 'RANDOM STAGE',
+        accentColor: '#facc15',
+      },
+    ];
+  }
+
+  isOpen(): boolean {
+    return this.openState;
+  }
+
+  open(currentP1Id: string, currentP2Id: string, currentStageId: string, mode: PlayMode): void {
+    this.openState = true;
+    this.phase = 'character';
+    this.mode = mode;
+    this.p1Locked = false;
+    this.p2Locked = false;
+    this.p1LockFlashTick = 0;
+    this.p2LockFlashTick = 0;
+
+    const i1 = this.rosterSlots.findIndex((s) => s.kind === 'fighter' && s.id === currentP1Id);
+    const i2 = this.rosterSlots.findIndex((s) => s.kind === 'fighter' && s.id === currentP2Id);
+    this.p1Cursor = i1 >= 0 ? i1 : 0;
+    this.p2Cursor = i2 >= 0 ? i2 : Math.min(1, FIGHTER_LIST.length - 1);
+    this.p1FighterId = currentP1Id;
+    this.p2FighterId = currentP2Id;
+
+    const si = this.stageSlots.findIndex((s) => s.kind === 'stage' && s.id === currentStageId);
+    this.stageCursor = si >= 0 ? si : 0;
+
+    this.render();
+  }
+
+  close(): void {
+    if (!this.openState) return;
+    this.openState = false;
+    this.p1Canvas = null;
+    this.p2Canvas = null;
+    this.root.innerHTML = '';
+    this.callbacks.onClose();
+  }
+
+  private getActiveMouseSlot(): 0 | 1 {
+    if (!this.p1Locked) return 0;
+    return 1;
+  }
+
+  private resolvePreviewFighter(slotIdx: number, fallbackId: string): FighterDef {
+    const slot = this.rosterSlots[slotIdx];
+    if (slot?.kind === 'fighter' && slot.fighter) return slot.fighter;
+    if (slot?.kind === 'random') {
+      const cycle = Math.floor(this.animTick / 16) % FIGHTER_LIST.length;
+      return FIGHTER_LIST[cycle]!;
+    }
+    return FIGHTER_LIST.find((f) => f.id === fallbackId) ?? FIGHTER_LIST[0]!;
+  }
+
+  private pickFighterForCursor(cursorIdx: number): FighterDef | null {
+    const slot = this.rosterSlots[cursorIdx];
+    if (!slot || slot.kind === 'soon') return null;
+    if (slot.kind === 'fighter' && slot.fighter) return slot.fighter;
+    const randIdx = Math.floor(Math.random() * FIGHTER_LIST.length);
+    return FIGHTER_LIST[randIdx]!;
+  }
+
+  private moveCharacterCursor(player: 0 | 1, delta: number): void {
+    const selectableIndices = this.rosterSlots
+      .map((s, idx) => (s.kind !== 'soon' ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (selectableIndices.length === 0) return;
+
+    const current = player === 0 ? this.p1Cursor : this.p2Cursor;
+    const pos = Math.max(0, selectableIndices.indexOf(current));
+    const nextPos = (pos + delta + selectableIndices.length) % selectableIndices.length;
+    const nextIdx = selectableIndices[nextPos]!;
+
+    if (player === 0) {
+      if (this.p1Locked) return;
+      this.p1Cursor = nextIdx;
+      const slot = this.rosterSlots[nextIdx];
+      if (slot?.kind === 'fighter') this.p1FighterId = slot.id;
+    } else {
+      if (this.p2Locked) return;
+      this.p2Cursor = nextIdx;
+      const slot = this.rosterSlots[nextIdx];
+      if (slot?.kind === 'fighter') this.p2FighterId = slot.id;
+    }
+    this.audio.playUiMove();
+    this.render();
+  }
+
+  private lockPlayer(player: 0 | 1): void {
+    const cursor = player === 0 ? this.p1Cursor : this.p2Cursor;
+    const chosen = this.pickFighterForCursor(cursor);
+    if (!chosen) {
+      this.audio.playUiCancel();
+      return;
+    }
+    if (player === 0) {
+      this.p1FighterId = chosen.id;
+      const resolvedIdx = this.rosterSlots.findIndex((s) => s.id === chosen.id);
+      if (resolvedIdx >= 0) this.p1Cursor = resolvedIdx;
+      this.p1Locked = true;
+      this.p1LockFlashTick = 0;
+    } else {
+      this.p2FighterId = chosen.id;
+      const resolvedIdx = this.rosterSlots.findIndex((s) => s.id === chosen.id);
+      if (resolvedIdx >= 0) this.p2Cursor = resolvedIdx;
+      this.p2Locked = true;
+      this.p2LockFlashTick = 0;
+    }
+    this.audio.playUiConfirm();
+
+    // Auto-advance to Stage Select once BOTH players are locked!
+    if (this.p1Locked && this.p2Locked) {
+      this.phase = 'stage';
+    }
+    this.render();
+  }
+
+  private unlockPlayer(player: 0 | 1): void {
+    if (player === 0 && this.p1Locked) {
+      this.p1Locked = false;
+      this.audio.playUiCancel();
+      this.render();
+    } else if (player === 1 && this.p2Locked) {
+      this.p2Locked = false;
+      this.audio.playUiCancel();
+      this.render();
+    }
+  }
+
+  private moveStageCursor(delta: number): void {
+    const len = this.stageSlots.length;
+    this.stageCursor = (this.stageCursor + delta + len) % len;
+    this.audio.playUiMove();
+    this.render();
+  }
+
+  private confirmMatch(): void {
+    const chosenP1 = this.p1Locked
+      ? this.p1FighterId
+      : (this.pickFighterForCursor(this.p1Cursor)?.id ?? FIGHTER_LIST[0]!.id);
+    const chosenP2 = this.p2Locked
+      ? this.p2FighterId
+      : (this.pickFighterForCursor(this.p2Cursor)?.id ?? FIGHTER_LIST[1]!.id);
+
+    const stageSlot = this.stageSlots[this.stageCursor];
+    const chosenStageId =
+      stageSlot?.kind === 'stage'
+        ? stageSlot.id
+        : STAGE_LIST[Math.floor(Math.random() * STAGE_LIST.length)]!.id;
+
+    this.audio.playUiFight();
+    this.openState = false;
+    this.p1Canvas = null;
+    this.p2Canvas = null;
+    this.root.innerHTML = '';
+    this.callbacks.onConfirm(chosenP1, chosenP2, chosenStageId);
+  }
+
+  handleKeyDown(e: KeyboardEvent): boolean {
+    if (!this.openState) return false;
+
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      if (this.phase === 'stage') {
+        this.phase = 'character';
+        this.p2Locked = false;
+        this.audio.playUiCancel();
+        this.render();
+      } else {
+        this.audio.playUiCancel();
+        this.close();
+      }
+      return true;
+    }
+
+    if (this.phase === 'stage') {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+        e.preventDefault();
+        this.moveStageCursor(-1);
+        return true;
+      }
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        this.moveStageCursor(1);
+        return true;
+      }
+      if (
+        e.code === 'KeyJ' ||
+        e.code === 'Enter' ||
+        e.code === 'Space' ||
+        e.code === 'Digit1' ||
+        e.code === 'Comma'
+      ) {
+        e.preventDefault();
+        this.confirmMatch();
+        return true;
+      }
+      if (e.code === 'KeyK' || e.code === 'Backspace' || e.code === 'Digit2' || e.code === 'Period') {
+        e.preventDefault();
+        this.phase = 'character';
+        this.p2Locked = false;
+        this.audio.playUiCancel();
+        this.render();
+        return true;
+      }
+      return false;
+    }
+
+    // --- PHASE 1: CHARACTER SELECT KEYBOARD CONTROLS ---
+    // Single-player convenience (BVN style): in 1P vs CPU / Training, once P1 locks in,
+    // WASD + J smoothly picks the opponent (P2) too!
+    const singleHandP2 = this.mode !== '2p' && this.p1Locked && !this.p2Locked;
+
+    if (e.code === 'KeyA') {
+      e.preventDefault();
+      this.moveCharacterCursor(singleHandP2 ? 1 : 0, -1);
+      return true;
+    }
+    if (e.code === 'KeyD') {
+      e.preventDefault();
+      this.moveCharacterCursor(singleHandP2 ? 1 : 0, 1);
+      return true;
+    }
+    if (e.code === 'KeyW') {
+      e.preventDefault();
+      this.moveCharacterCursor(singleHandP2 ? 1 : 0, -1);
+      return true;
+    }
+    if (e.code === 'KeyS') {
+      e.preventDefault();
+      this.moveCharacterCursor(singleHandP2 ? 1 : 0, 1);
+      return true;
+    }
+    if (e.code === 'KeyJ' || e.code === 'Space') {
+      e.preventDefault();
+      if (!this.p1Locked) this.lockPlayer(0);
+      else if (!this.p2Locked) this.lockPlayer(1);
+      else {
+        this.phase = 'stage';
+        this.audio.playUiConfirm();
+        this.render();
+      }
+      return true;
+    }
+    if (e.code === 'KeyK' || e.code === 'Backspace') {
+      e.preventDefault();
+      if (this.p2Locked && this.mode !== '2p') this.unlockPlayer(1);
+      else if (this.p1Locked) this.unlockPlayer(0);
+      return true;
+    }
+
+    // P2 Dedicated Controls (Arrows + 1/Comma/Enter to lock, 2/Period to cancel)
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') {
+      e.preventDefault();
+      this.moveCharacterCursor(1, -1);
+      return true;
+    }
+    if (e.code === 'ArrowRight' || e.code === 'ArrowDown') {
+      e.preventDefault();
+      this.moveCharacterCursor(1, 1);
+      return true;
+    }
+    if (e.code === 'Digit1' || e.code === 'Comma' || e.code === 'Numpad1') {
+      e.preventDefault();
+      if (!this.p2Locked) this.lockPlayer(1);
+      return true;
+    }
+    if (e.code === 'Digit2' || e.code === 'Period' || e.code === 'Numpad2') {
+      e.preventDefault();
+      this.unlockPlayer(1);
+      return true;
+    }
+    if (e.code === 'Enter') {
+      e.preventDefault();
+      if (!this.p1Locked) this.lockPlayer(0);
+      else if (!this.p2Locked) this.lockPlayer(1);
+      else {
+        this.phase = 'stage';
+        this.audio.playUiConfirm();
+        this.render();
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  /** Called every animation frame while open to animate the live 12 FPS pixel sprites! */
+  updateAndRender(deltaMs: number): void {
+    if (!this.openState) return;
+    this.accumMs += Math.min(deltaMs, 64);
+    const stepMs = 1000 / 60;
+    while (this.accumMs >= stepMs) {
+      this.accumMs -= stepMs;
+      this.animTick += 1;
+      if (this.p1Locked) this.p1LockFlashTick += 1;
+      if (this.p2Locked) this.p2LockFlashTick += 1;
+    }
+
+    if (this.phase === 'character') {
+      if (this.p1Canvas) {
+        const f1 = this.resolvePreviewFighter(this.p1Cursor, this.p1FighterId);
+        this.drawLiveFighterPreview(this.p1Canvas, f1, 1, this.p1Locked, this.p1LockFlashTick);
+      }
+      if (this.p2Canvas) {
+        const f2 = this.resolvePreviewFighter(this.p2Cursor, this.p2FighterId);
+        this.drawLiveFighterPreview(this.p2Canvas, f2, -1, this.p2Locked, this.p2LockFlashTick);
+      }
+    }
+  }
+
+  private drawLiveFighterPreview(
+    canvas: HTMLCanvasElement,
+    fighter: FighterDef,
+    facing: 1 | -1,
+    locked: boolean,
+    lockTick: number,
+  ): void {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = false;
+
+    const floorY = Math.round(h * 0.86);
+    const centerX = Math.round(w * 0.5);
+
+    // Pedestal neon glow ellipse beneath fighter's boots
+    ctx.save();
+    const glow = ctx.createRadialGradient(centerX, floorY, 4, centerX, floorY, 54);
+    glow.addColorStop(0, `${fighter.palette.uiColor}66`);
+    glow.addColorStop(0.65, `${fighter.palette.uiColor}1f`);
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.ellipse(centerX, floorY + 2, 54, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // If Aglaea is previewed, also subtly show Garmentmaker hovering beside her!
+    if (fighter.id === 'aglaea' && this.sprites.hasClip('aglaea', 'puppet_idle')) {
+      const pSprite = this.sprites.resolveFrame('aglaea', 'puppet_idle', this.animTick, true);
+      if (pSprite) {
+        const pScale = 1.45;
+        const bob = Math.round(Math.sin(this.animTick * 0.14) * 3);
+        const px = centerX - facing * 42;
+        const py = floorY - 12 + bob;
+        const ax = (pSprite.rect.anchorX ?? pSprite.rect.w / 2) * pScale;
+        const ay = (pSprite.rect.anchorY ?? pSprite.rect.h) * pScale;
+        ctx.save();
+        ctx.globalAlpha = 0.88;
+        ctx.translate(px, py);
+        ctx.scale(facing, 1);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          pSprite.image,
+          pSprite.rect.x,
+          pSprite.rect.y,
+          pSprite.rect.w,
+          pSprite.rect.h,
+          Math.round(-ax),
+          Math.round(-ay),
+          Math.round(pSprite.rect.w * pScale),
+          Math.round(pSprite.rect.h * pScale),
+        );
+        ctx.restore();
+      }
+    }
+
+    // Play fighter's Victory flourish upon Lock-In, otherwise smooth 12 FPS Idle!
+    const clipKey = locked && this.sprites.hasClip(fighter.id, 'victory') ? 'victory' : 'idle';
+    const frameCounter = locked ? lockTick : this.animTick;
+    const sprite = this.sprites.resolveFrame(fighter.id, clipKey, frameCounter, false);
+    if (!sprite) return;
+
+    const drawScale = 1.75;
+    const ax = (sprite.rect.anchorX ?? sprite.rect.w / 2) * drawScale;
+    const ay = (sprite.rect.anchorY ?? sprite.rect.h) * drawScale;
+
+    ctx.save();
+    ctx.translate(centerX, floorY);
+    ctx.scale(facing, 1);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      sprite.image,
+      sprite.rect.x,
+      sprite.rect.y,
+      sprite.rect.w,
+      sprite.rect.h,
+      Math.round(-ax),
+      Math.round(-ay),
+      Math.round(sprite.rect.w * drawScale),
+      Math.round(sprite.rect.h * drawScale),
+    );
+    ctx.restore();
+  }
+
+  private renderFighterShowcase(side: 0 | 1): string {
+    const isP1 = side === 0;
+    const cursor = isP1 ? this.p1Cursor : this.p2Cursor;
+    const locked = isP1 ? this.p1Locked : this.p2Locked;
+    const fallbackId = isP1 ? this.p1FighterId : this.p2FighterId;
+    const slot = this.rosterSlots[cursor];
+    const isRandomHover = slot?.kind === 'random' && !locked;
+    const f = this.resolvePreviewFighter(cursor, fallbackId);
+    const elem = ELEMENT_LABEL[f.element];
+    const pathName = PATH_LABEL[f.path];
+    const meta = FIGHTER_STYLE_META[f.id] ?? {
+      tag: f.title,
+      atk: 84,
+      spd: 84,
+      tech: 84,
+      specialTip: f.ultimateTitle,
+    };
+    const roleTag = isP1 ? '1P' : this.mode === '2p' ? '2P' : 'CPU';
+
+    return `
+      <section class="kof-showcase ${isP1 ? 'p1' : 'p2'} ${locked ? 'is-locked' : ''}" style="--fighter-accent: ${f.palette.uiColor}">
+        <div class="kof-watermark" style="background-image: url('./assets/portraits/${f.id}.png')"></div>
+        <div class="kof-showcase-top">
+          <span class="kof-player-pill ${isP1 ? 'p1' : 'p2'}">${roleTag}</span>
+          <span class="kof-elem-pill" style="border-color: ${elem.color}; color: ${elem.color}">
+            ${elem.text} · ${pathName}
+          </span>
+          ${
+            locked
+              ? `<button class="kof-unlock-btn" data-unlock="${side}" title="取消锁定重新选择">✕ 重选</button>`
+              : ''
+          }
+        </div>
+
+        <div class="kof-sprite-stage">
+          <canvas class="kof-sprite-canvas" id="kof-canvas-${side}" width="220" height="190"></canvas>
+          ${locked ? `<div class="kof-ready-stamp"><span>READY!</span><small>已锁定</small></div>` : ''}
+        </div>
+
+        <div class="kof-fighter-info">
+          <div class="kof-name-row">
+            <strong class="kof-name">${isRandomHover ? '??? 随机角色' : f.name}</strong>
+            <span class="kof-en">${isRandomHover ? 'RANDOM' : f.englishName}</span>
+          </div>
+          <div class="kof-style-tag">${isRandomHover ? '点击或按确认随机抽选参战角色' : meta.tag}</div>
+          <div class="kof-stats">
+            <div class="kof-stat"><span>爆发</span><i><b style="width:${meta.atk}%"></b></i></div>
+            <div class="kof-stat"><span>机动</span><i><b style="width:${meta.spd}%"></b></i></div>
+            <div class="kof-stat"><span>技巧</span><i><b style="width:${meta.tech}%"></b></i></div>
+          </div>
+          <div class="kof-tip">${meta.specialTip}</div>
+        </div>
+      </section>
+    `;
+  }
+
+  private renderCharacterPhase(): string {
+    const activeMouseSlot = this.getActiveMouseSlot();
+    const p2Tag = this.mode === '2p' ? '2P' : 'CPU';
+
+    const gridTiles = this.rosterSlots
+      .map((slot, idx) => {
+        const isP1 = this.p1Cursor === idx;
+        const isP2 = this.p2Cursor === idx;
+        const isBoth = isP1 && isP2;
+        const classes = [
+          'kof-tile',
+          slot.kind === 'random' ? 'is-random' : '',
+          slot.kind === 'soon' ? 'is-soon' : '',
+          isP1 ? 'cursor-p1' : '',
+          isP2 ? 'cursor-p2' : '',
+          isBoth ? 'cursor-both' : '',
+          isP1 && this.p1Locked ? 'locked-p1' : '',
+          isP2 && this.p2Locked ? 'locked-p2' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        const body =
+          slot.kind === 'random'
+            ? `<div class="kof-random-glyph">?</div>`
+            : slot.kind === 'soon'
+              ? `<div class="kof-soon-glyph"><span>⚔</span><small>LOCKED</small></div>`
+              : `<img src="${slot.portraitUrl}" alt="${slot.label}" />`;
+
+        return `
+          <button
+            class="${classes}"
+            data-roster-idx="${idx}"
+            data-fighter="${slot.id}"
+            ${slot.kind === 'soon' ? 'disabled' : ''}
+            title="${slot.kind === 'soon' ? '敬请期待' : `${slot.label} (${slot.sub})`}"
+          >
+            ${body}
+            <span class="kof-tile-name">${slot.label}</span>
+            ${slot.kind === 'soon' ? `<span class="kof-soon-tag">SOON</span>` : ''}
+            ${isP1 ? `<span class="kof-cursor-tag p1">1P</span>` : ''}
+            ${isP2 ? `<span class="kof-cursor-tag p2">${p2Tag}</span>` : ''}
+          </button>
+        `;
+      })
+      .join('');
+
+    const hintText = !this.p1Locked
+      ? `正在选择 <b class="c-p1">1P 角色</b> · 键盘 <kbd>A</kbd><kbd>D</kbd> 选人 / <kbd>J</kbd> 锁定，或直接点击头像`
+      : !this.p2Locked
+        ? `正在选择 <b class="c-p2">${p2Tag} 角色</b> · 键盘 <kbd>←</kbd><kbd>→</kbd>${this.mode !== '2p' ? ' / <kbd>A</kbd><kbd>D</kbd>' : ''} 选人，<kbd>1</kbd>/<kbd>J</kbd> 锁定`
+        : `双方角色已就绪 · 按 <kbd>Enter</kbd> 进入舞台选择`;
+
+    return `
+      <div class="kof-body-char">
+        ${this.renderFighterShowcase(0)}
+
+        <section class="kof-center-column">
+          <div class="kof-vs-crest">
+            <span class="kof-vs-line"></span>
+            <strong>VS</strong>
+            <span class="kof-vs-line"></span>
+          </div>
+
+          <div class="kof-slot-indicator">
+            当前鼠标选择：
+            <button class="kof-slot-tab ${activeMouseSlot === 0 ? 'active p1' : ''}" data-focus-slot="0">1P 角色</button>
+            <button class="kof-slot-tab ${activeMouseSlot === 1 ? 'active p2' : ''}" data-focus-slot="1">${p2Tag} 角色</button>
+          </div>
+
+          <div class="kof-roster-grid">${gridTiles}</div>
+
+          <div class="kof-center-actions">
+            <button class="kof-btn-next" id="kof-go-stage">
+              下一步 · 选择舞台 ➔
+            </button>
+          </div>
+        </section>
+
+        ${this.renderFighterShowcase(1)}
+      </div>
+
+      <footer class="kof-footer-hints">
+        <span>${hintText}</span>
+        <span><kbd>K</kbd> 取消锁定 · <kbd>ESC</kbd> 返回游戏</span>
+      </footer>
+    `;
+  }
+
+  private renderStagePhase(): string {
+    const f1 = FIGHTER_LIST.find((f) => f.id === this.p1FighterId) ?? FIGHTER_LIST[0]!;
+    const f2 = FIGHTER_LIST.find((f) => f.id === this.p2FighterId) ?? FIGHTER_LIST[1]!;
+    const curStage = this.stageSlots[this.stageCursor] ?? this.stageSlots[0]!;
+    const p2Tag = this.mode === '2p' ? '2P' : 'CPU';
+
+    const previewContent =
+      curStage.kind === 'random'
+        ? `
+          <div class="kof-stage-random-preview">
+            <div class="kof-stage-random-q">?</div>
+            <strong>RANDOM ARENA · 随机跃层竞技舞台</strong>
+            <span>进入战斗时将在全部星穹跃层舞台中随机抽取</span>
+          </div>
+        `
+        : `
+          <img class="kof-stage-hero-img" src="${curStage.backgroundUrl}" alt="${curStage.name}" />
+          <div class="kof-stage-hero-scrim"></div>
+          <div class="kof-stage-plat-badges">
+            <span>✦ ${curStage.platformCount ?? 3} 跃层可落脚平台</span>
+            <span>↓+格挡 / ↓↓ 下穿平台</span>
+          </div>
+          <div class="kof-stage-hero-meta">
+            <small>${curStage.englishName}</small>
+            <strong>${curStage.name}</strong>
+            <span>${curStage.subtitle}</span>
+          </div>
+        `;
+
+    const strip = this.stageSlots
+      .map((s, idx) => {
+        const selected = idx === this.stageCursor;
+        return `
+          <button class="kof-stage-card ${selected ? 'selected' : ''} ${s.kind === 'random' ? 'is-random' : ''}" data-stage-idx="${idx}" data-stage="${s.id}">
+            ${
+              s.kind === 'random'
+                ? `<div class="kof-stage-thumb-random">?</div>`
+                : `<img src="${s.backgroundUrl}" alt="${s.name}" />`
+            }
+            <div class="kof-stage-card-label">
+              <strong>${s.name.split(' · ')[0]}</strong>
+              <span>${s.kind === 'random' ? 'RANDOM' : `${s.platformCount ?? 3} 平台`}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('');
+
+    return `
+      <div class="kof-body-stage">
+        <div class="kof-matchup-ribbon">
+          <div class="kof-ribbon-fighter p1">
+            <img src="./assets/portraits/${f1.id}.png" alt="${f1.name}" />
+            <div><small>1P</small><strong>${f1.name}</strong></div>
+          </div>
+          <div class="kof-ribbon-vs">VS</div>
+          <div class="kof-ribbon-fighter p2">
+            <div><small>${p2Tag}</small><strong>${f2.name}</strong></div>
+            <img src="./assets/portraits/${f2.id}.png" alt="${f2.name}" />
+          </div>
+        </div>
+
+        <div class="kof-stage-hero" style="--stage-accent: ${curStage.accentColor}">
+          ${previewContent}
+        </div>
+
+        <div class="kof-stage-strip">${strip}</div>
+
+        <div class="kof-stage-actions">
+          <button class="kof-btn-back" id="kof-back-char">← 返回重选角色 (K)</button>
+          <button class="kof-btn-fight" id="kof-confirm-fight">⚔ 开始对决 · FIGHT! (J / Enter)</button>
+        </div>
+      </div>
+
+      <footer class="kof-footer-hints">
+        <span><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd> 切换舞台 · <kbd>J</kbd> / <kbd>Enter</kbd> 开战</span>
+        <span><kbd>K</kbd> 返回选人 · <kbd>ESC</kbd> 返回</span>
+      </footer>
+    `;
+  }
+
+  private render(): void {
+    if (!this.openState) return;
+
+    this.root.innerHTML = `
+      <div class="kof-overlay" id="select-backdrop">
+        <div class="kof-shell">
+          <header class="kof-header">
+            <div class="kof-header-left">
+              <span class="kof-header-kicker">THE KING OF STARRAIL</span>
+              <h2 class="kof-header-title">
+                ${this.phase === 'character' ? 'CHARACTER SELECT // 角色选择' : 'STAGE SELECT // 跃层舞台选择'}
+              </h2>
+            </div>
+
+            <div class="kof-steps">
+              <button class="kof-step ${this.phase === 'character' ? 'active' : 'done'}" data-phase="character">
+                ① 角色选择
+              </button>
+              <span class="kof-step-arrow">▸</span>
+              <button class="kof-step ${this.phase === 'stage' ? 'active' : ''}" data-phase="stage">
+                ② 舞台选择
+              </button>
+            </div>
+
+            <div class="kof-header-right">
+              <span class="kof-mode-badge">${MODE_BADGE[this.mode]}</span>
+              <button class="kof-close-btn" id="btn-close-select">✕ 取消 (ESC)</button>
+            </div>
+          </header>
+
+          ${this.phase === 'character' ? this.renderCharacterPhase() : this.renderStagePhase()}
+        </div>
+      </div>
+    `;
+
+    this.p1Canvas = this.root.querySelector<HTMLCanvasElement>('#kof-canvas-0');
+    this.p2Canvas = this.root.querySelector<HTMLCanvasElement>('#kof-canvas-1');
+
+    // Immediately paint 1 frame of both live canvases so there's zero blank flash!
+    if (this.phase === 'character') {
+      if (this.p1Canvas) {
+        const f1 = this.resolvePreviewFighter(this.p1Cursor, this.p1FighterId);
+        this.drawLiveFighterPreview(this.p1Canvas, f1, 1, this.p1Locked, this.p1LockFlashTick);
+      }
+      if (this.p2Canvas) {
+        const f2 = this.resolvePreviewFighter(this.p2Cursor, this.p2FighterId);
+        this.drawLiveFighterPreview(this.p2Canvas, f2, -1, this.p2Locked, this.p2LockFlashTick);
+      }
+    }
+
+    this.bindEvents();
+  }
+
+  private bindEvents(): void {
+    this.root.querySelector('#btn-close-select')?.addEventListener('click', () => {
+      this.audio.playUiCancel();
+      this.close();
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-phase]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.phase as SelectPhase;
+        if (target === this.phase) return;
+        if (target === 'stage') {
+          if (!this.p1Locked) {
+            this.p1FighterId = this.pickFighterForCursor(this.p1Cursor)?.id ?? this.p1FighterId;
+            this.p1Locked = true;
+          }
+          if (!this.p2Locked) {
+            this.p2FighterId = this.pickFighterForCursor(this.p2Cursor)?.id ?? this.p2FighterId;
+            this.p2Locked = true;
+          }
+        } else {
+          this.p2Locked = false;
+        }
+        this.phase = target;
+        this.audio.playUiMove();
+        this.render();
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-unlock]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = Number(btn.dataset.unlock) as 0 | 1;
+        this.unlockPlayer(slot);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-focus-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = Number(btn.dataset.focusSlot) as 0 | 1;
+        if (slot === 0) this.p1Locked = false;
+        else {
+          this.p1Locked = true;
+          this.p2Locked = false;
+        }
+        this.audio.playUiMove();
+        this.render();
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-roster-idx]').forEach((btn) => {
+      const idx = Number(btn.dataset.rosterIdx);
+      const slot = this.rosterSlots[idx];
+      if (!slot || slot.kind === 'soon') return;
+
+      btn.addEventListener('mouseenter', () => {
+        const active = this.getActiveMouseSlot();
+        if (active === 0 && !this.p1Locked && this.p1Cursor !== idx) {
+          this.p1Cursor = idx;
+          if (slot.kind === 'fighter') this.p1FighterId = slot.id;
+          this.audio.playUiMove();
+          this.render();
+        } else if (active === 1 && !this.p2Locked && this.p2Cursor !== idx) {
+          this.p2Cursor = idx;
+          if (slot.kind === 'fighter') this.p2FighterId = slot.id;
+          this.audio.playUiMove();
+          this.render();
+        }
+      });
+
+      btn.addEventListener('click', () => {
+        const active = this.getActiveMouseSlot();
+        if (active === 0) {
+          this.p1Cursor = idx;
+          this.lockPlayer(0);
+        } else {
+          this.p2Cursor = idx;
+          this.lockPlayer(1);
+        }
+      });
+    });
+
+    this.root.querySelector('#kof-go-stage')?.addEventListener('click', () => {
+      if (!this.p1Locked) {
+        this.p1FighterId = this.pickFighterForCursor(this.p1Cursor)?.id ?? this.p1FighterId;
+        this.p1Locked = true;
+      }
+      if (!this.p2Locked) {
+        this.p2FighterId = this.pickFighterForCursor(this.p2Cursor)?.id ?? this.p2FighterId;
+        this.p2Locked = true;
+      }
+      this.phase = 'stage';
+      this.audio.playUiConfirm();
+      this.render();
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-stage-idx]').forEach((btn) => {
+      const idx = Number(btn.dataset.stageIdx);
+      btn.addEventListener('click', () => {
+        if (this.stageCursor === idx) {
+          this.confirmMatch();
+          return;
+        }
+        this.stageCursor = idx;
+        this.audio.playUiMove();
+        this.render();
+      });
+    });
+
+    this.root.querySelector('#kof-back-char')?.addEventListener('click', () => {
+      this.phase = 'character';
+      this.p2Locked = false;
+      this.audio.playUiCancel();
+      this.render();
+    });
+
+    this.root.querySelector('#kof-confirm-fight')?.addEventListener('click', () => {
+      this.confirmMatch();
+    });
+  }
+}
