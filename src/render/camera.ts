@@ -6,7 +6,7 @@ import type { GameState } from '@engine/types/state';
 /** Default world-space pixel height of panoramic multi-terrain stages (2160×520). */
 export const STAGE_IMAGE_HEIGHT = STAGE_HEIGHT;
 
-const MIN_CAMERA_ZOOM = 0.78;
+const MIN_CAMERA_ZOOM = 0.8;
 const BASE_CAMERA_ZOOM = 1.0;
 
 /**
@@ -78,8 +78,8 @@ export class FightingCamera {
     const peakY = Math.max(f0y, f1y);
 
     // Dynamic Smash/BVN separation zoom (keeps fighters large at close range, zooms out smoothly when apart!)
-    const neededW = sepX + 220;
-    const neededH = sepY + 200;
+    const neededW = sepX + 190;
+    const neededH = sepY + 180;
     const fitZoomX = Math.min(BASE_CAMERA_ZOOM, Math.max(MIN_CAMERA_ZOOM, VIEWPORT_WIDTH / neededW));
     const fitZoomY = Math.min(BASE_CAMERA_ZOOM, Math.max(MIN_CAMERA_ZOOM, VIEWPORT_HEIGHT / neededH));
     let desiredZoom = Math.min(fitZoomX, fitZoomY);
@@ -95,6 +95,10 @@ export class FightingCamera {
       this.zoom = desiredZoom;
     } else {
       this.zoom += (this.targetZoom - this.zoom) * 0.1;
+      // Snap cleanly to 1.0 when within 0.002 so resting close-up stays crisp integer-locked!
+      if (Math.abs(this.zoom - 1) < 0.002 && Math.abs(this.targetZoom - 1) < 0.002) {
+        this.zoom = 1;
+      }
     }
 
     // Clamp zoom safely so visible viewport never exceeds stage height/width.
@@ -128,8 +132,8 @@ export class FightingCamera {
 
     if (this.shakeIntensity > 0.25) {
       const phase = state.frame * 2.1;
-      this.shakeOffsetX = Math.round(Math.cos(phase * 3.1) * this.shakeIntensity);
-      this.shakeOffsetY = Math.round(Math.sin(phase * 4.3) * this.shakeIntensity);
+      this.shakeOffsetX = Math.cos(phase * 3.1) * this.shakeIntensity;
+      this.shakeOffsetY = Math.sin(phase * 4.3) * this.shakeIntensity;
       this.shakeIntensity *= 0.8;
     } else {
       this.shakeIntensity = 0;
@@ -139,11 +143,11 @@ export class FightingCamera {
   }
 
   getRenderX(): number {
-    return Math.round(this.x) + this.shakeOffsetX;
+    return this.x + this.shakeOffsetX;
   }
 
   getRenderY(): number {
-    return Math.round(this.y) + this.shakeOffsetY;
+    return this.y + this.shakeOffsetY;
   }
 
   /** Visible world-space bounding box `[left, right]` used by HUD minimap viewport box. */

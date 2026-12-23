@@ -35,9 +35,12 @@ interface AfterimageGhost {
  *   Ultimate cut-in banners, and F1 debug telemetry.
  */
 export class CanvasRenderer {
+  private readonly pixelCanvas: HTMLCanvasElement;
   private readonly pixelCtx: CanvasRenderingContext2D;
   private readonly hudCanvas: HTMLCanvasElement;
   private readonly hudCtx: CanvasRenderingContext2D;
+  /** Whether sprite sampling uses HiDPI smooth filtering (prevents dropped pixel rows when zoomed out!). */
+  private useSmoothSprites = false;
 
   readonly camera = new FightingCamera();
   readonly vfx = new VfxManager();
@@ -50,13 +53,13 @@ export class CanvasRenderer {
   showDebug = false;
 
   constructor(pixelCanvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement) {
-    pixelCanvas.width = VIEWPORT_WIDTH;
-    pixelCanvas.height = VIEWPORT_HEIGHT;
+    this.pixelCanvas = pixelCanvas;
+    pixelCanvas.width = VIEWPORT_WIDTH * 2;
+    pixelCanvas.height = VIEWPORT_HEIGHT * 2;
     const pixelCtx = pixelCanvas.getContext('2d');
     if (!pixelCtx) {
       throw new Error('Could not initialize 2D pixel canvas context.');
     }
-    pixelCtx.imageSmoothingEnabled = false;
     this.pixelCtx = pixelCtx;
 
     this.hudCanvas = hudCanvas;
@@ -70,7 +73,7 @@ export class CanvasRenderer {
       this.sprites.registerManifest(manifest);
     }
     this.stageRenderer.preload(STAGE_LIST);
-    this.syncHudCanvasResolution();
+    this.syncCanvasResolutions();
   }
 
   reset(p1MaxHp: number, p2MaxHp: number, stage?: StageDef): void {
@@ -91,7 +94,7 @@ export class CanvasRenderer {
     rollbackStats: RollbackStats,
     peerChecksum: number | null,
   ): void {
-    this.syncHudCanvasResolution();
+    this.syncCanvasResolutions();
 
     this.camera.update(state, stage);
     this.vfx.update(state, stage.floorImageY);
@@ -102,13 +105,27 @@ export class CanvasRenderer {
     const dimFactor = state.superFlashFrames > 0 ? 0.56 : 0;
 
     // =========================================================================
-    // LAYER 1: PIXEL-ART WORLD CANVAS (640x360, crisp pixel art ONLY!)
+    // LAYER 1: HiDPI SUPERSAMPLED WORLD CANVAS (zero line shimmer & crisp wide-zoom sprites!)
     // =========================================================================
     const ctx = this.pixelCtx;
-    ctx.imageSmoothingEnabled = false;
+    const worldScaleX = this.pixelCanvas.width / VIEWPORT_WIDTH;
+    const worldScaleY = this.pixelCanvas.height / VIEWPORT_HEIGHT;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.pixelCanvas.width, this.pixelCanvas.height);
+    ctx.setTransform(worldScaleX, 0, 0, worldScaleY, 0, 0);
+
+    // At exact integer scale (e.g. 2.0x @ zoom=1.0) keep razor-crisp pixel edges;
+    // whenever zoomed out or on non-integer device scale, engage high-quality HiDPI filtering
+    // so character faces, hair & weapons never lose pixel rows or turn jagged!
+    const effSpriteScale = worldScaleX * this.camera.zoom;
+    this.useSmoothSprites =
+      this.camera.zoom < 0.992 || Math.abs(effSpriteScale - Math.round(effSpriteScale)) > 0.04;
+    ctx.imageSmoothingEnabled = this.useSmoothSprites;
+    ctx.imageSmoothingQuality = 'high';
+
     ctx.save();
 
-    if (Math.abs(this.camera.zoom - 1) > 0.002) {
+    if (Math.abs(this.camera.zoom - 1) > 0.001) {
       ctx.translate(VIEWPORT_WIDTH / 2, VIEWPORT_HEIGHT / 2);
       ctx.scale(this.camera.zoom, this.camera.zoom);
       ctx.translate(-VIEWPORT_WIDTH / 2, -VIEWPORT_HEIGHT / 2);
@@ -165,24 +182,25 @@ export class CanvasRenderer {
           true,
         );
         if (projSprite) {
-          const px = Math.round(fromFixed(proj.x) - camX);
-          const py = Math.round(stage.floorImageY - fromFixed(proj.y) - camY);
+          const px = fromFixed(proj.x) - camX;
+          const py = stage.floorImageY - fromFixed(proj.y) - camY;
           const ax = (projSprite.rect.anchorX ?? projSprite.rect.w / 2) * projSprite.scale;
           const ay = (projSprite.rect.anchorY ?? projSprite.rect.h / 2) * projSprite.scale;
           ctx.save();
           ctx.translate(px, py);
           ctx.scale(proj.facing, 1);
-          ctx.imageSmoothingEnabled = false;
+          ctx.imageSmoothingEnabled = this.useSmoothSprites;
+          ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(
             projSprite.image,
             projSprite.rect.x,
             projSprite.rect.y,
             projSprite.rect.w,
             projSprite.rect.h,
-            Math.round(-ax),
-            Math.round(-ay),
-            Math.round(projSprite.rect.w * projSprite.scale),
-            Math.round(projSprite.rect.h * projSprite.scale),
+            -ax,
+            -ay,
+            projSprite.rect.w * projSprite.scale,
+            projSprite.rect.h * projSprite.scale,
           );
           ctx.restore();
           continue;
@@ -265,12 +283,16 @@ export class CanvasRenderer {
     }
   }
 
-  private syncHudCanvasResolution(): void {
+  private syncCanvasResolutions(): void {
     const rect = this.hudCanvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const dpr = Math.min(2.5, window.devicePixelRatio || 1);
-    const targetW = Math.max(VIEWPORT_WIDTH * 2, Math.round(rect.width * dpr));
-    const targetH = Math.max(VIEWPORT_HEIGHT * 2, Math.round(rect.height * dpr));
+    const targetW = Math.min(2560, Math.max(VIEWPORT_WIDTH * 2, Math.round(rect.width * dpr)));
+    const targetH = Math.min(1440, Math.max(VIEWPORT_HEIGHT * 2, Math.round(rect.height * dpr)));
+    if (this.pixelCanvas.width !== targetW || this.pixelCanvas.height !== targetH) {
+      this.pixelCanvas.width = targetW;
+      this.pixelCanvas.height = targetH;
+    }
     if (this.hudCanvas.width !== targetW || this.hudCanvas.height !== targetH) {
       this.hudCanvas.width = targetW;
       this.hudCanvas.height = targetH;
@@ -367,8 +389,8 @@ export class CanvasRenderer {
     for (const g of this.afterimages) {
       const sprite = this.sprites.resolveFrame(g.fighterId, g.clipKey, g.actionFrame, g.enhanced);
       if (!sprite) continue;
-      const sx = Math.round(g.x - camX);
-      const sy = Math.round(stage.floorImageY - g.y - camY);
+      const sx = g.x - camX;
+      const sy = stage.floorImageY - g.y - camY;
       const anchorX = (sprite.rect.anchorX ?? sprite.rect.w / 2) * sprite.scale;
       const anchorY = (sprite.rect.anchorY ?? sprite.rect.h) * sprite.scale;
 
@@ -381,17 +403,18 @@ export class CanvasRenderer {
       }
       ctx.translate(sx, sy);
       ctx.scale(g.facing, 1);
-      ctx.imageSmoothingEnabled = false;
+      ctx.imageSmoothingEnabled = this.useSmoothSprites;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(
         sprite.image,
         sprite.rect.x,
         sprite.rect.y,
         sprite.rect.w,
         sprite.rect.h,
-        Math.round(-anchorX),
-        Math.round(-anchorY),
-        Math.round(sprite.rect.w * sprite.scale),
-        Math.round(sprite.rect.h * sprite.scale),
+        -anchorX,
+        -anchorY,
+        sprite.rect.w * sprite.scale,
+        sprite.rect.h * sprite.scale,
       );
       ctx.restore();
     }
@@ -525,13 +548,13 @@ export class CanvasRenderer {
     const worldX = fromFixed(puppet.x);
     const worldY = fromFixed(puppet.y);
     const hoverBob =
-      puppet.action === 'idle' ? Math.round(Math.sin(globalFrame * 0.16) * 2.5) : 0;
-    const sx = Math.round(worldX - camX);
-    const sy = Math.round(stage.floorImageY - worldY - camY) + hoverBob;
+      puppet.action === 'idle' ? Math.sin(globalFrame * 0.16) * 2.5 : 0;
+    const sx = worldX - camX;
+    const sy = stage.floorImageY - worldY - camY + hoverBob;
 
     // Soft floating shadow projected onto ground contour below Garmentmaker.
     const groundAlt = fromFixed(getStageGroundY(stage, puppet.x));
-    const shadowY = Math.round(stage.floorImageY - groundAlt - camY);
+    const shadowY = stage.floorImageY - groundAlt - camY;
     const shadowScale = Math.max(0.32, 1 - Math.max(0, worldY - groundAlt) / 210);
     ctx.save();
     ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
@@ -581,17 +604,18 @@ export class CanvasRenderer {
 
     ctx.save();
     ctx.scale(puppet.facing, 1);
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = this.useSmoothSprites;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(
       image,
       rect.x,
       rect.y,
       rect.w,
       rect.h,
-      Math.round(-anchorX),
-      Math.round(-anchorY),
-      Math.round(rect.w * scale),
-      Math.round(rect.h * scale),
+      -anchorX,
+      -anchorY,
+      rect.w * scale,
+      rect.h * scale,
     );
     // Super Armor (霸体) white-gold flash pass when struck while holding stance!
     if (armorFlash) {
@@ -603,10 +627,10 @@ export class CanvasRenderer {
         rect.y,
         rect.w,
         rect.h,
-        Math.round(-anchorX),
-        Math.round(-anchorY),
-        Math.round(rect.w * scale),
-        Math.round(rect.h * scale),
+        -anchorX,
+        -anchorY,
+        rect.w * scale,
+        rect.h * scale,
       );
     }
     ctx.restore();
@@ -670,13 +694,13 @@ export class CanvasRenderer {
 
     const worldX = fromFixed(fighter.x);
     const worldY = fromFixed(fighter.y);
-    const sx = Math.round(worldX - camX);
-    const sy = Math.round(stage.floorImageY - worldY - camY);
+    const sx = worldX - camX;
+    const sy = stage.floorImageY - worldY - camY;
 
     // Dynamic contact shadow projected onto the platform or floor directly beneath fighter.
     const shadowAlt = this.findShadowAltitude(fighter, stage);
     const heightAboveShadow = Math.max(0, worldY - shadowAlt);
-    const shadowY = Math.round(stage.floorImageY - shadowAlt - camY);
+    const shadowY = stage.floorImageY - shadowAlt - camY;
     const shadowScale = Math.max(0.35, 1 - heightAboveShadow / 180);
 
     ctx.save();
@@ -786,33 +810,35 @@ export class CanvasRenderer {
         ctx.save();
         ctx.translate(wingX, wingY);
         ctx.rotate(wingTilt);
-        ctx.imageSmoothingEnabled = false;
+        ctx.imageSmoothingEnabled = this.useSmoothSprites;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(
           wingSprite.image,
           wingSprite.rect.x,
           wingSprite.rect.y,
           wingSprite.rect.w,
           wingSprite.rect.h,
-          Math.round(-wAx),
-          Math.round(-wAy),
-          Math.round(wingSprite.rect.w * wingSprite.scale),
-          Math.round(wingSprite.rect.h * wingSprite.scale),
+          -wAx,
+          -wAy,
+          wingSprite.rect.w * wingSprite.scale,
+          wingSprite.rect.h * wingSprite.scale,
         );
         ctx.restore();
       }
     }
 
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = this.useSmoothSprites;
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(
       image,
       rect.x,
       rect.y,
       rect.w,
       rect.h,
-      Math.round(-anchorX),
-      Math.round(-anchorY),
-      Math.round(rect.w * scale),
-      Math.round(rect.h * scale),
+      -anchorX,
+      -anchorY,
+      rect.w * scale,
+      rect.h * scale,
     );
 
     // Independent Ultimate VFX Beam / Dimensional Slash Web Overlay
@@ -844,17 +870,18 @@ export class CanvasRenderer {
           ctx.globalCompositeOperation = 'lighter';
           ctx.globalAlpha = 0.96;
           ctx.translate(vfxClip === 'ult_web' ? 48 : 38, -44);
-          ctx.imageSmoothingEnabled = false;
+          ctx.imageSmoothingEnabled = this.useSmoothSprites;
+          ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(
             beamSprite.image,
             beamSprite.rect.x,
             beamSprite.rect.y,
             beamSprite.rect.w,
             beamSprite.rect.h,
-            Math.round(-bAx),
-            Math.round(-bAy),
-            Math.round(beamSprite.rect.w * beamSprite.scale * bScale),
-            Math.round(beamSprite.rect.h * beamSprite.scale * bScale),
+            -bAx,
+            -bAy,
+            beamSprite.rect.w * beamSprite.scale * bScale,
+            beamSprite.rect.h * beamSprite.scale * bScale,
           );
           ctx.restore();
         }
@@ -879,17 +906,18 @@ export class CanvasRenderer {
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = fighter.sakuraDetonateAnimFrames > 0 ? 0.96 : 0.84;
         ctx.translate(0, -42);
-        ctx.imageSmoothingEnabled = false;
+        ctx.imageSmoothingEnabled = this.useSmoothSprites;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(
           markSprite.image,
           markSprite.rect.x,
           markSprite.rect.y,
           markSprite.rect.w,
           markSprite.rect.h,
-          Math.round(-mAx),
-          Math.round(-mAy),
-          Math.round(markSprite.rect.w * markSprite.scale * mScale),
-          Math.round(markSprite.rect.h * markSprite.scale * mScale),
+          -mAx,
+          -mAy,
+          markSprite.rect.w * markSprite.scale * mScale,
+          markSprite.rect.h * markSprite.scale * mScale,
         );
         ctx.restore();
       }
@@ -928,17 +956,18 @@ export class CanvasRenderer {
             ctx.globalCompositeOperation = 'lighter';
             ctx.globalAlpha = 0.88;
             ctx.translate(22, -40);
-            ctx.imageSmoothingEnabled = false;
+            ctx.imageSmoothingEnabled = this.useSmoothSprites;
+            ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(
               slashSprite.image,
               slashSprite.rect.x,
               slashSprite.rect.y,
               slashSprite.rect.w,
               slashSprite.rect.h,
-              Math.round(-sAx),
-              Math.round(-sAy),
-              Math.round(slashSprite.rect.w * slashSprite.scale),
-              Math.round(slashSprite.rect.h * slashSprite.scale),
+              -sAx,
+              -sAy,
+              slashSprite.rect.w * slashSprite.scale,
+              slashSprite.rect.h * slashSprite.scale,
             );
             ctx.restore();
           }

@@ -52,10 +52,14 @@ export class StageRenderer {
     const visBottom = camCenterY + halfVisH;
 
     if (stage.renderMode === 'illustrated') {
-      // Pure 1:1 illustrated panoramic stage — zero visible platform guides/bars over the artwork!
+      // Pure 1:1 illustrated panoramic stage rendered with smooth HiDPI filtering & sub-pixel
+      // float positioning so camera pans & zooms glide silky-smooth with ZERO line shimmer!
       if (entry.ready) {
-        ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(entry.image, Math.round(-camX), Math.round(-camY), worldW, worldH);
+        ctx.save();
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(entry.image, -camX, -camY, worldW, worldH);
+        ctx.restore();
       } else {
         const grad = ctx.createLinearGradient(0, visTop - camY, 0, visBottom - camY);
         grad.addColorStop(0, '#090d1f');
@@ -105,14 +109,17 @@ export class StageRenderer {
       const skyLeftWorld = visLeft - normX * Math.max(0, drawW - halfVisW * 2);
       const skyTopWorld = visTop - (0.35 + normY * 0.45) * Math.max(0, drawH - halfVisH * 2);
 
-      ctx.imageSmoothingEnabled = false;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(
         entry.image,
-        Math.round(skyLeftWorld - camX),
-        Math.round(skyTopWorld - camY),
+        skyLeftWorld - camX,
+        skyTopWorld - camY,
         drawW,
         drawH,
       );
+      ctx.restore();
 
       const mist = ctx.createLinearGradient(0, visTop - camY, 0, visBottom - camY);
       mist.addColorStop(0, 'rgba(6, 12, 24, 0.1)');
