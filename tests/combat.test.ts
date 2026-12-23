@@ -189,19 +189,44 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     expect(state.fighters[0].roundsWon).toBe(1);
   });
 
-  it('supports Aglaea Puppet Master mechanics: Skill Summon, Hold-Heavy Channel + Scissor, Tap-Heavy Swap, and Supreme Stance Co-op', () => {
+  it('supports Aglaea Puppet Master mechanics: 3 SP Summon, 1 SP Command, 500 HP Super Armor Garmentmaker, Hold Channel, Tap Swap & Supreme Stance', () => {
     const state = createInitialGameState(AGLAEA_DEF, DANHENG_DEF, { skipIntro: true });
     state.fighters[0].x = toFixed(300);
-    state.fighters[1].x = toFixed(430);
-    state.fighters[0].sp = 3;
+    state.fighters[1].x = toFixed(460);
 
-    // 1. Skill summons Garmentmaker on empty field!
+    // 1a. Summoning Garmentmaker via Skill requires 3 SP (blocked at 2 SP; Heavy cannot free-summon either!)
+    state.fighters[0].sp = 2;
     stepSimulation(state, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBeNull();
+    expect(state.fighters[0].puppet?.active).toBe(false);
+    stepSimulation(state, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].puppet?.active).toBe(false);
+
+    // 1b. With 3 SP, Skill spends 3 SP and summons Garmentmaker with 500 HP!
+    state.fighters[0].sp = 3;
+    stepSimulation(state, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('skill');
+    expect(state.fighters[0].sp).toBe(0);
     for (let i = 0; i < 32; i++) {
       stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
     }
     expect(state.fighters[0].puppet?.active).toBe(true);
+    expect(state.fighters[0].puppet?.hp).toBe(500);
+    expect(state.fighters[0].puppet?.maxHp).toBe(500);
     expect(state.fighters[0].action).toBe('idle');
+
+    // 1c. With Garmentmaker already active, Skill costs only 1 SP and commands Co-op Dash-Slash!
+    state.fighters[0].sp = 1;
+    stepSimulation(state, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('skill');
+    expect(state.fighters[0].sp).toBe(0);
+    for (let i = 0; i < 8; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(state.fighters[0].puppet?.action).toBe('coop');
+    for (let i = 0; i < 28; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
 
     // 2. Hold HEAVY >= 10 ticks -> stationary Puppet Channeling (`puppet_hold`), steer puppet right & trigger Scissor!
     const startAglaeaX = state.fighters[0].x;
@@ -217,14 +242,53 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     expect(state.fighters[0].puppet!.x).toBeGreaterThan(startPuppetX); // Garmentmaker glided right!
 
     // Press LIGHT while holding HEAVY -> Garmentmaker executes Scissor Attack!
-    stepSimulation(state, [InputBits.HEAVY | InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    // Position Dan Heng right next to Garmentmaker and hit Garmentmaker mid-Scissor to verify SUPER ARMOR (霸体)!
+    state.fighters[1].x = state.fighters[0].puppet!.x + toFixed(34);
+    state.fighters[1].facing = -1;
+    stepSimulation(state, [InputBits.HEAVY | InputBits.LIGHT, InputBits.LIGHT], FIGHTER_ROSTER);
     expect(state.fighters[0].puppet!.action).toBe('scissor');
+    let puppetWasHit = false;
+    for (let i = 0; i < 10; i++) {
+      stepSimulation(state, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[0].puppet!.hp < 500) {
+        puppetWasHit = true;
+        // Super Armor check: Garmentmaker takes HP damage & flashes WITHOUT being interrupted out of Scissor!
+        expect(state.fighters[0].puppet!.action).toBe('scissor');
+        expect(state.fighters[0].puppet!.hitFlashFrames).toBeGreaterThan(0);
+        break;
+      }
+    }
+    expect(puppetWasHit).toBe(true);
 
-    // Release HEAVY -> control immediately returns to Aglaea!
-    for (let i = 0; i < 28; i++) {
+    // Verify destroying Garmentmaker at 0 HP despawns it, emits puppet_break, & exits Aglaea's puppet_hold!
+    state.fighters[0].puppet!.hp = 20;
+    for (let i = 0; i < 30; i++) {
+      stepSimulation(state, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    state.fighters[1].x = state.fighters[0].puppet!.x + toFixed(32);
+    state.fighters[1].facing = -1;
+    let sawPuppetBreak = false;
+    stepSimulation(state, [InputBits.HEAVY, InputBits.LIGHT], FIGHTER_ROSTER);
+    for (let i = 0; i < 14; i++) {
+      const evs = stepSimulation(state, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+      if (evs.some((e) => e.type === 'puppet_break')) {
+        sawPuppetBreak = true;
+        break;
+      }
+    }
+    expect(sawPuppetBreak).toBe(true);
+    expect(state.fighters[0].puppet!.active).toBe(false);
+    expect(state.fighters[0].action).toBe('idle');
+
+    // Re-summon via Skill (3 SP) to verify Tap Swap & Ultimate Supreme Stance!
+    for (let i = 0; i < 20; i++) {
       stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
     }
-    expect(state.fighters[0].action).toBe('idle');
+    state.fighters[0].sp = 3;
+    stepSimulation(state, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 32; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
 
     // 3. Tap HEAVY (< 10 ticks) -> Weave Swap exchanges positions, grants invincibility, & fires golden thread beam!
     state.fighters[0].x = toFixed(260);

@@ -10,6 +10,9 @@ export type PuppetActionId = 'summon' | 'idle' | 'glide' | 'scissor' | 'coop' | 
 
 export interface PuppetState {
   active: boolean;
+  hp: number;
+  maxHp: number;
+  hitFlashFrames: number;
   x: Fixed;
   y: Fixed;
   vx: Fixed;
@@ -64,6 +67,8 @@ export interface FighterState {
   actionFrame: number;
   currentMove: MoveId | null;
   moveHasConnected: boolean;
+  /** Tracks whether current melee move has already struck the opponent's puppet (prevents multi-tick drain). */
+  moveHasHitPuppet: boolean;
   stunFrames: number;
   invincibleFrames: number;
   /** Remaining frames of Enhanced/Install state (e.g., Firefly Complete Combustion). */
@@ -216,6 +221,12 @@ export type SimEvent =
   | {
       type: 'ko';
       winner: PlayerIndex | -1;
+      x: Fixed;
+      y: Fixed;
+    }
+  | {
+      type: 'puppet_break';
+      owner: PlayerIndex;
       x: Fixed;
       y: Fixed;
     }

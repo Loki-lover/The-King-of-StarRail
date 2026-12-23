@@ -261,6 +261,34 @@ export class VfxManager {
           break;
         }
 
+        case 'puppet_break': {
+          const wx = fromFixed(ev.x);
+          const wy = floorImageY - fromFixed(ev.y);
+          this.spawnBurst(wx, wy, '#fde047', 24, 5.8, 3, true);
+          this.spawnBurst(wx, wy, '#fef9c3', 14, 4.2, 2, false);
+          this.waves.push({
+            x: wx,
+            y: wy,
+            radius: 6,
+            maxRadius: 56,
+            color: '#facc15',
+            life: 18,
+            maxLife: 18,
+          });
+          this.popups.push({
+            x: wx,
+            y: wy - 26,
+            vy: -0.75,
+            text: '衣匠破损!',
+            color: '#fde047',
+            life: 44,
+            maxLife: 44,
+            big: true,
+          });
+          camera.triggerShake(6.5);
+          break;
+        }
+
         case 'ko': {
           const wx = fromFixed(ev.x);
           const wy = floorImageY - fromFixed(ev.y);

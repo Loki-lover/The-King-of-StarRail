@@ -511,18 +511,22 @@ export class CanvasRenderer {
     const { image, rect, scale } = sprite;
     const anchorX = (rect.anchorX ?? rect.w / 2) * scale;
     const anchorY = (rect.anchorY ?? rect.h) * scale;
+    const armorFlash = puppet.hitFlashFrames > 0;
+    const rattleX = armorFlash ? (globalFrame % 2 === 0 ? -2 : 2) : 0;
 
     ctx.save();
-    ctx.translate(sx, sy);
-    // Warm golden ethereal halo behind Garmentmaker
-    const haloGrad = ctx.createRadialGradient(0, -40, 4, 0, -40, 34);
-    haloGrad.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
+    ctx.translate(sx + rattleX, sy);
+    // Warm golden ethereal halo behind Garmentmaker (flares bright white-gold on Super Armor hit!)
+    const haloRadius = armorFlash ? 42 : 34;
+    const haloGrad = ctx.createRadialGradient(0, -40, 4, 0, -40, haloRadius);
+    haloGrad.addColorStop(0, armorFlash ? 'rgba(255, 251, 235, 0.72)' : 'rgba(253, 224, 71, 0.34)');
     haloGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
     ctx.fillStyle = haloGrad;
     ctx.beginPath();
-    ctx.arc(0, -40, 34, 0, Math.PI * 2);
+    ctx.arc(0, -40, haloRadius, 0, Math.PI * 2);
     ctx.fill();
 
+    ctx.save();
     ctx.scale(puppet.facing, 1);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(
@@ -536,6 +540,54 @@ export class CanvasRenderer {
       Math.round(rect.w * scale),
       Math.round(rect.h * scale),
     );
+    // Super Armor (霸体) white-gold flash pass when struck while holding stance!
+    if (armorFlash) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.52;
+      ctx.drawImage(
+        image,
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        Math.round(-anchorX),
+        Math.round(-anchorY),
+        Math.round(rect.w * scale),
+        Math.round(rect.h * scale),
+      );
+    }
+    ctx.restore();
+
+    // Compact 500 HP Bar + Golden Super Armor Crest directly above Garmentmaker!
+    const hpRatio = Math.max(0, Math.min(1, puppet.hp / Math.max(1, puppet.maxHp)));
+    const barW = 42;
+    const barH = 4;
+    const barX = -Math.round(barW / 2);
+    const barY = -84;
+    ctx.fillStyle = 'rgba(9, 16, 32, 0.88)';
+    ctx.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+    ctx.fillStyle = armorFlash
+      ? '#fef9c3'
+      : hpRatio <= 0.3
+        ? '#f97316'
+        : '#facc15';
+    ctx.fillRect(barX, barY, Math.round(barW * hpRatio), barH);
+    ctx.strokeStyle = armorFlash ? '#ffffff' : 'rgba(253, 224, 71, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX - 0.5, barY - 0.5, barW + 1, barH + 1);
+
+    // Super Armor (霸体) golden diamond shield indicator at left edge of HP bar
+    const pipX = barX - 5;
+    const pipY = barY + 2;
+    ctx.fillStyle = armorFlash ? '#ffffff' : '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(pipX, pipY - 3);
+    ctx.lineTo(pipX + 3, pipY);
+    ctx.lineTo(pipX, pipY + 3);
+    ctx.lineTo(pipX - 3, pipY);
+    ctx.closePath();
+    ctx.fill();
+
     ctx.restore();
   }
 

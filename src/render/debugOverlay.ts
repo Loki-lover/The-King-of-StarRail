@@ -3,6 +3,7 @@ import {
   getFighterHurtbox,
   getFighterPushbox,
   getProjectileHitbox,
+  getPuppetHurtbox,
 } from '@engine/core/collision';
 import { type AABB, fromFixed } from '@engine/math/fixed';
 import type { FighterDef } from '@engine/types/fighter';
@@ -73,6 +74,17 @@ export function renderDebugBoxes(
     drawWorldBox(ctx, getFighterHurtbox(f, def), floorY, camX, camY, '#38bdf8', 'rgba(56,189,248,0.14)');
     for (const hb of getActiveHitboxes(f, def)) {
       drawWorldBox(ctx, hb, floorY, camX, camY, '#f43f5e', 'rgba(244,63,94,0.28)');
+    }
+    if (f.puppet?.active && f.puppet.hp > 0) {
+      drawWorldBox(
+        ctx,
+        getPuppetHurtbox(f.puppet),
+        floorY,
+        camX,
+        camY,
+        '#fbbf24',
+        'rgba(251,191,36,0.18)',
+      );
     }
   }
 

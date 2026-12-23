@@ -16,6 +16,7 @@ import {
   getActiveHitboxes,
   getFighterHurtbox,
   getProjectileHitbox,
+  getPuppetHurtbox,
   resolvePushboxes,
 } from './collision';
 import {
@@ -93,6 +94,9 @@ const AIR_DRIFT_ACCEL = toFixed(0.36);
 const EMPTY_PLATFORMS: readonly PlatformDef[] = [];
 
 /** Deterministic Puppet-Master (Aglaea + Garmentmaker) tuning constants. */
+const PUPPET_MAX_HP = 500;
+const PUPPET_SUMMON_SP_COST = 3; // Summoning Garmentmaker costs 3 SP
+const PUPPET_COMMAND_SP_COST = 1; // Commanding active Garmentmaker to attack costs 1 SP
 const PUPPET_HOLD_THRESHOLD_TICKS = 10; // >= 10 ticks hold -> Puppet Channeling; release < 10 -> Tap Swap!
 const PUPPET_MAX_RADIUS = toFixed(270); // Half-screen max puppet operating radius from Aglaea
 const PUPPET_MIN_Y = toFixed(14);
@@ -104,10 +108,20 @@ const PUPPET_SCISSOR_FRAMES = animFrames(5); // 25 ticks
 const PUPPET_COOP_FRAMES = animFrames(5); // 25 ticks
 const PUPPET_ULT_FRAMES = animFrames(6); // 30 ticks
 
+function getMoveSpCost(fighter: FighterState, move: MoveDef): number {
+  if (move.id === 'skill' && fighter.puppet && !fighter.puppet.active) {
+    return PUPPET_SUMMON_SP_COST;
+  }
+  return move.spCost;
+}
+
 function summonPuppetNearFighter(fighter: FighterState, offsetPx = 70): void {
   const puppet = fighter.puppet;
   if (!puppet) return;
   puppet.active = true;
+  puppet.hp = PUPPET_MAX_HP;
+  puppet.maxHp = PUPPET_MAX_HP;
+  puppet.hitFlashFrames = 0;
   puppet.x = fpClamp(fighter.x + fighter.facing * toFixed(offsetPx), STAGE_MIN_X, STAGE_MAX_X);
   puppet.y = Math.max(PUPPET_MIN_Y, fighter.y + toFixed(18));
   puppet.vx = 0;
@@ -123,6 +137,11 @@ function triggerPuppetUltSlash(fighter: FighterState, opponent: FighterState): v
   const puppet = fighter.puppet;
   if (!puppet) return;
   const behindSide: 1 | -1 = fighter.facing;
+  if (!puppet.active || puppet.hp <= 0) {
+    puppet.hp = PUPPET_MAX_HP;
+    puppet.maxHp = PUPPET_MAX_HP;
+    puppet.hitFlashFrames = 0;
+  }
   puppet.active = true;
   puppet.x = fpClamp(opponent.x + behindSide * toFixed(54), STAGE_MIN_X, STAGE_MAX_X);
   puppet.y = Math.max(PUPPET_MIN_Y, opponent.y + toFixed(14));
@@ -138,9 +157,10 @@ function triggerPuppetUltSlash(fighter: FighterState, opponent: FighterState): v
 function scheduleSupremeStanceCoop(fighter: FighterState, opponent: FighterState): void {
   const puppet = fighter.puppet;
   if (!puppet || fighter.enhancedFrames <= 0) return;
-  if (puppet.active && (puppet.action === 'ult' || puppet.action === 'scissor')) return;
+  // Supreme Stance co-op only fires while Garmentmaker is alive on the field!
+  if (!puppet.active || puppet.hp <= 0) return;
+  if (puppet.action === 'ult' || puppet.action === 'scissor') return;
   const oppBackDir: 1 | -1 = fighter.x <= opponent.x ? 1 : -1;
-  puppet.active = true;
   puppet.x = fpClamp(opponent.x + oppBackDir * toFixed(52), STAGE_MIN_X, STAGE_MAX_X);
   puppet.y = Math.max(PUPPET_MIN_Y, opponent.y + toFixed(12));
   puppet.vx = 0;
@@ -257,6 +277,9 @@ function stepPuppet(
 
   if (puppet.swapBeamFrames > 0) {
     puppet.swapBeamFrames -= 1;
+  }
+  if (puppet.hitFlashFrames > 0) {
+    puppet.hitFlashFrames -= 1;
   }
 
   if (!puppet.active) return;
@@ -385,7 +408,7 @@ function canExecuteMove(fighter: FighterState, move: MoveDef): boolean {
   const airborne = !fighter.grounded;
   if (move.airOnly && !airborne) return false;
   if (move.groundOnly && airborne) return false;
-  if (fighter.sp < move.spCost) return false;
+  if (fighter.sp < getMoveSpCost(fighter, move)) return false;
   if (fighter.energy < move.energyCost) return false;
   return true;
 }
@@ -402,12 +425,14 @@ function startMove(
     return false;
   }
 
-  fighter.sp = Math.max(0, fighter.sp - move.spCost);
+  const spCost = getMoveSpCost(fighter, move);
+  fighter.sp = Math.max(0, fighter.sp - spCost);
   fighter.energy = Math.max(0, fighter.energy - move.energyCost);
   fighter.action = 'attack';
   fighter.actionFrame = 0;
   fighter.currentMove = moveId;
   fighter.moveHasConnected = false;
+  fighter.moveHasHitPuppet = false;
 
   if (fighter.grounded) {
     // Keep slight dash carry momentum on neutral attacks for fluid offensive feel!
@@ -998,12 +1023,24 @@ function stepFighterBehavior(
         const steerX = hasInput(input, InputBits.RIGHT) ? 1 : hasInput(input, InputBits.LEFT) ? -1 : 0;
         const steerY = hasInput(input, InputBits.UP) ? 1 : hasInput(input, InputBits.DOWN) ? -1 : 0;
 
-        if (isJustPressed(fighter, InputBits.LIGHT) || isJustPressed(fighter, InputBits.SKILL)) {
+        if (isJustPressed(fighter, InputBits.LIGHT)) {
           puppet.facing =
             steerX !== 0
               ? (steerX as 1 | -1)
               : ((opponent.x >= puppet.x ? 1 : -1) as 1 | -1);
           puppet.action = 'scissor';
+          puppet.actionFrame = 0;
+          puppet.hasHitCurrentAction = false;
+          puppet.vx = 0;
+          puppet.vy = 0;
+        } else if (isJustPressed(fighter, InputBits.SKILL) && fighter.sp >= PUPPET_COMMAND_SP_COST) {
+          // Commanding active Garmentmaker via Skill costs 1 SP!
+          fighter.sp = Math.max(0, fighter.sp - PUPPET_COMMAND_SP_COST);
+          puppet.facing =
+            steerX !== 0
+              ? (steerX as 1 | -1)
+              : ((opponent.x >= puppet.x ? 1 : -1) as 1 | -1);
+          puppet.action = 'coop';
           puppet.actionFrame = 0;
           puppet.hasHitCurrentAction = false;
           puppet.vx = 0;
@@ -1034,18 +1071,26 @@ function stepFighterBehavior(
     case 'crouch':
     case 'guard': {
       // 0. Dual-Mode HEAVY for Puppet-Master fighters (Tap -> Weave Swap, Hold -> Puppet Channeling)!
+      // Summoning on empty field requires & spends 3 SP (matching Skill summon cost — zero free-summon exploit!).
       if (def.hasPuppet && fighter.puppet && fighter.grounded && fighter.action !== 'guard') {
         if (hasInput(input, InputBits.HEAVY)) {
           if (!fighter.puppet.active) {
-            summonPuppetNearFighter(fighter, 68);
+            if (fighter.sp >= PUPPET_SUMMON_SP_COST) {
+              fighter.sp = Math.max(0, fighter.sp - PUPPET_SUMMON_SP_COST);
+              summonPuppetNearFighter(fighter, 68);
+            } else {
+              fighter.heavyHoldFrames = 0;
+            }
           }
-          fighter.heavyHoldFrames += 1;
-          if (fighter.heavyHoldFrames >= PUPPET_HOLD_THRESHOLD_TICKS) {
-            fighter.action = 'puppet_hold';
-            fighter.actionFrame = 0;
-            fighter.vx = 0;
-            fighter.heavyHoldFrames = 0;
-            return;
+          if (fighter.puppet.active) {
+            fighter.heavyHoldFrames += 1;
+            if (fighter.heavyHoldFrames >= PUPPET_HOLD_THRESHOLD_TICKS) {
+              fighter.action = 'puppet_hold';
+              fighter.actionFrame = 0;
+              fighter.vx = 0;
+              fighter.heavyHoldFrames = 0;
+              return;
+            }
           }
         } else if (fighter.heavyHoldFrames > 0) {
           const wasTap = fighter.heavyHoldFrames < PUPPET_HOLD_THRESHOLD_TICKS;
@@ -1526,6 +1571,61 @@ function triggerWeaknessBreak(
   });
 }
 
+function applyDamageToPuppet(
+  state: GameState,
+  ownerIdx: PlayerIndex,
+  attackerIdx: PlayerIndex,
+  damage: number,
+  contactX: number,
+  contactY: number,
+  element: ElementType,
+  heavy: boolean,
+  hitstop: number,
+  energyGain: number,
+  events: SimEvent[],
+): void {
+  const owner = state.fighters[ownerIdx];
+  const attacker = state.fighters[attackerIdx];
+  const puppet = owner.puppet;
+  if (!puppet || !puppet.active || puppet.hp <= 0) return;
+
+  // Garmentmaker has SUPER ARMOR (霸体): takes full damage & flashes without hitstun or interruption!
+  puppet.hp = Math.max(0, puppet.hp - damage);
+  puppet.hitFlashFrames = 8;
+
+  attacker.energy = Math.min(attacker.maxEnergy, attacker.energy + energyGain);
+  state.hitstopFrames = Math.max(state.hitstopFrames, Math.max(2, Math.trunc(hitstop / 2)));
+
+  events.push({
+    type: 'hit',
+    attacker: attackerIdx,
+    defender: ownerIdx,
+    x: contactX,
+    y: contactY,
+    damage,
+    heavy,
+    combo: 0,
+    blocked: false,
+    element,
+  });
+
+  if (puppet.hp <= 0) {
+    puppet.hp = 0;
+    puppet.active = false;
+    puppet.pendingCoopDelay = 0;
+    if (owner.action === 'puppet_hold') {
+      owner.action = 'idle';
+      owner.actionFrame = 0;
+    }
+    events.push({
+      type: 'puppet_break',
+      owner: ownerIdx,
+      x: puppet.x,
+      y: puppet.y + toFixed(36),
+    });
+  }
+}
+
 function resolveCombatHits(
   state: GameState,
   defs: readonly [FighterDef, FighterDef],
@@ -1543,9 +1643,7 @@ function resolveCombatHits(
 
     if (
       attacker.action !== 'attack' ||
-      !attacker.currentMove ||
-      attacker.moveHasConnected ||
-      defender.invincibleFrames > 0
+      !attacker.currentMove
     ) {
       continue;
     }
@@ -1555,6 +1653,39 @@ function resolveCombatHits(
 
     const hitboxes = getActiveHitboxes(attacker, aDef);
     if (hitboxes.length === 0) continue;
+
+    // 1a. Check melee hit against defender's active Garmentmaker (500 HP + Super Armor)!
+    const defPuppet = defender.puppet;
+    if (defPuppet && defPuppet.active && defPuppet.hp > 0 && !attacker.moveHasHitPuppet) {
+      const puppetBox = getPuppetHurtbox(defPuppet);
+      for (const hb of hitboxes) {
+        if (aabbIntersects(hb, puppetBox)) {
+          const contact = aabbOverlapCenter(hb, puppetBox);
+          const enhancedPct =
+            attacker.enhancedFrames > 0 ? move.enhancedDamageBonusPct ?? 0 : 0;
+          const finalDamage = Math.trunc((move.damage * (100 + enhancedPct)) / 100);
+          attacker.moveHasHitPuppet = true;
+          applyDamageToPuppet(
+            state,
+            defenderIdx,
+            attackerIdx,
+            finalDamage,
+            contact.x,
+            contact.y,
+            aDef.element,
+            move.id === 'heavy' || move.id === 'skill' || move.id === 'ultimate',
+            move.hitstop,
+            Math.trunc(move.energyGainOnHit / 2),
+            events,
+          );
+          break;
+        }
+      }
+    }
+
+    if (attacker.moveHasConnected || defender.invincibleFrames > 0) {
+      continue;
+    }
 
     const hurtbox = getFighterHurtbox(defender, dDef);
     for (const hb of hitboxes) {
@@ -1599,9 +1730,35 @@ function resolveCombatHits(
     if (proj.hitsRemaining <= 0 || proj.hitCooldown > 0) continue;
     const defenderIdx = (1 - proj.owner) as PlayerIndex;
     const defender = state.fighters[defenderIdx];
+    const pBox = getProjectileHitbox(proj);
+
+    // 2a. Check projectile hit against defender's active Garmentmaker (500 HP + Super Armor)!
+    const defPuppet = defender.puppet;
+    if (defPuppet && defPuppet.active && defPuppet.hp > 0) {
+      const puppetBox = getPuppetHurtbox(defPuppet);
+      if (aabbIntersects(pBox, puppetBox)) {
+        const contact = aabbOverlapCenter(pBox, puppetBox);
+        proj.hitsRemaining -= 1;
+        proj.hitCooldown = 6;
+        applyDamageToPuppet(
+          state,
+          defenderIdx,
+          proj.owner,
+          proj.damage,
+          contact.x,
+          contact.y,
+          proj.element,
+          true,
+          proj.hitstop,
+          4,
+          events,
+        );
+        if (proj.hitsRemaining <= 0) continue;
+      }
+    }
+
     if (defender.invincibleFrames > 0) continue;
 
-    const pBox = getProjectileHitbox(proj);
     const hurtbox = getFighterHurtbox(defender, defs[defenderIdx]);
     if (aabbIntersects(pBox, hurtbox)) {
       const contact = aabbOverlapCenter(pBox, hurtbox);
@@ -1641,7 +1798,7 @@ function resolveCombatHits(
     const owner = state.fighters[ownerIdx];
     const defender = state.fighters[defenderIdx];
     const puppet = owner.puppet;
-    if (!puppet || !puppet.active || puppet.hasHitCurrentAction || defender.invincibleFrames > 0) {
+    if (!puppet || !puppet.active || puppet.hasHitCurrentAction) {
       continue;
     }
 
@@ -1711,6 +1868,30 @@ function resolveCombatHits(
       w: boxW,
       h: boxH,
     };
+
+    // 3a. Mirror-match puppet-vs-puppet hit (Super Armor trade!)
+    const oppPuppet = defender.puppet;
+    if (oppPuppet && oppPuppet.active && oppPuppet.hp > 0 && aabbIntersects(pBox, getPuppetHurtbox(oppPuppet))) {
+      const contact = aabbOverlapCenter(pBox, getPuppetHurtbox(oppPuppet));
+      puppet.hasHitCurrentAction = true;
+      applyDamageToPuppet(
+        state,
+        defenderIdx,
+        ownerIdx,
+        dmg,
+        contact.x,
+        contact.y,
+        defs[ownerIdx].element,
+        true,
+        hStop,
+        4,
+        events,
+      );
+      continue;
+    }
+
+    if (defender.invincibleFrames > 0) continue;
+
     const hurtbox = getFighterHurtbox(defender, defs[defenderIdx]);
     if (aabbIntersects(pBox, hurtbox)) {
       const contact = aabbOverlapCenter(pBox, hurtbox);

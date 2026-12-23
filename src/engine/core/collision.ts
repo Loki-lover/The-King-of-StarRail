@@ -1,6 +1,7 @@
 import { type AABB, aabbIntersects, fpClamp, fpMax, fpMin } from '../math/fixed';
 import type { BoxDef, FighterDef } from '../types/fighter';
-import type { FighterState, ProjectileState } from '../types/state';
+import type { FighterState, ProjectileState, PuppetState } from '../types/state';
+import { toFixed } from '../math/fixed';
 import { MAX_FIGHTER_SEPARATION, STAGE_MAX_X, STAGE_MIN_X } from './constants';
 
 /**
@@ -58,6 +59,15 @@ export function getProjectileHitbox(proj: ProjectileState): AABB {
     y: proj.y - Math.trunc(proj.height / 2),
     w: proj.width,
     h: proj.height,
+  };
+}
+
+export function getPuppetHurtbox(puppet: PuppetState): AABB {
+  return {
+    x: puppet.x - toFixed(18),
+    y: Math.max(0, puppet.y),
+    w: toFixed(36),
+    h: toFixed(68),
   };
 }
 

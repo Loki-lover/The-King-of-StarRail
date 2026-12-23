@@ -11,7 +11,7 @@ import type { FighterDef } from '@engine/types/fighter';
  * - Dual-Mode Heavy:
  *   - Tap Heavy (when puppet active): Weave Swap (4f, 0.23s invincibility + electrified golden thread line pierce!)
  *   - Hold Heavy: Stationary Puppet-Master Channeling (6f loop) transferring directional movement & Scissor Attack (5f) to Garmentmaker!
- * - Skill: Weave Summon (6f — summons Garmentmaker or commands its 5f Co-op Dash-Slash!)
+ * - Skill: Weave Summon (6f — costs 3 SP to summon Garmentmaker [500 HP + Super Armor], or 1 SP to command Co-op Dash-Slash!)
  * - Ultimate: Dance Together, Garmentmaker (8f + Puppet 6f X-Slash -> 10s Supreme Stance with auto pincer Co-op slashes!)
  */
 export const AGLAEA_DEF: FighterDef = {

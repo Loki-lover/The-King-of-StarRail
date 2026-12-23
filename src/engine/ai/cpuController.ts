@@ -96,9 +96,10 @@ export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInp
       return me.sp >= 1 ? InputBits.SKILL : InputBits.HEAVY;
     }
     if (state.frame % 13 === 0) {
+      const skillSpNeed = me.puppet && !me.puppet.active ? 3 : 1;
       if (roll < 42) return InputBits.LIGHT;
       if (roll < 68) return InputBits.HEAVY;
-      if (roll < 88 && me.sp >= 1) return InputBits.SKILL;
+      if (roll < 88 && me.sp >= skillSpNeed) return InputBits.SKILL;
       return awayBit | InputBits.GUARD;
     }
     return towardBit;
@@ -106,8 +107,9 @@ export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInp
 
   // 8. Mid range: poke, dash in, hop onto platforms, or fire Skill!
   if (dist < toFixed(175)) {
+    const skillSpNeed = me.puppet && !me.puppet.active ? 3 : 1;
     if (state.frame % 17 === 0) {
-      if (me.sp >= 1 && roll < 34) return InputBits.SKILL;
+      if (me.sp >= skillSpNeed && roll < 34) return InputBits.SKILL;
       if (roll < 58) return towardBit | InputBits.GUARD;
       if (roll < 78) return InputBits.UP | towardBit;
     }

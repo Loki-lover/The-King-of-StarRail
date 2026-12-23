@@ -29,6 +29,9 @@ export interface CreateMatchOptions {
 function createInitialPuppet(spawnX: number, facing: 1 | -1): PuppetState {
   return {
     active: false,
+    hp: 500,
+    maxHp: 500,
+    hitFlashFrames: 0,
     x: spawnX,
     y: 0,
     vx: 0,
@@ -84,6 +87,7 @@ export function createFighterState(
     actionFrame: 0,
     currentMove: null,
     moveHasConnected: false,
+    moveHasHitPuppet: false,
     stunFrames: 0,
     invincibleFrames: 0,
     enhancedFrames: 0,
@@ -158,6 +162,9 @@ function clonePuppet(p: PuppetState | null): PuppetState | null {
   if (!p) return null;
   return {
     active: p.active,
+    hp: p.hp,
+    maxHp: p.maxHp,
+    hitFlashFrames: p.hitFlashFrames,
     x: p.x,
     y: p.y,
     vx: p.vx,
@@ -205,6 +212,7 @@ function cloneFighter(f: FighterState): FighterState {
     actionFrame: f.actionFrame,
     currentMove: f.currentMove,
     moveHasConnected: f.moveHasConnected,
+    moveHasHitPuppet: f.moveHasHitPuppet,
     stunFrames: f.stunFrames,
     invincibleFrames: f.invincibleFrames,
     enhancedFrames: f.enhancedFrames,
@@ -338,6 +346,7 @@ export function hashGameState(state: GameState): number {
     h = fnvMixInt(h, f.actionFrame);
     h = fnvMixStr(h, f.currentMove ?? '');
     h = fnvMixInt(h, f.moveHasConnected ? 1 : 0);
+    h = fnvMixInt(h, f.moveHasHitPuppet ? 1 : 0);
     h = fnvMixInt(h, f.stunFrames);
     h = fnvMixInt(h, f.invincibleFrames);
     h = fnvMixInt(h, f.enhancedFrames);
@@ -349,6 +358,8 @@ export function hashGameState(state: GameState): number {
     h = fnvMixInt(h, f.heavyHoldFrames);
     if (f.puppet) {
       h = fnvMixInt(h, f.puppet.active ? 1 : 0);
+      h = fnvMixInt(h, f.puppet.hp);
+      h = fnvMixInt(h, f.puppet.hitFlashFrames);
       h = fnvMixInt(h, f.puppet.x);
       h = fnvMixInt(h, f.puppet.y);
       h = fnvMixInt(h, f.puppet.vx);
