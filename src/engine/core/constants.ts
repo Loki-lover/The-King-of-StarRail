@@ -33,8 +33,6 @@ export const STAGE_MIN_X = toFixed(56);
 export const STAGE_MAX_X = toFixed(2104);
 export const P1_SPAWN_X = toFixed(950);
 export const P2_SPAWN_X = toFixed(1210);
-/** Maximum horizontal distance allowed between two fighters so both stay cleanly framed on dynamic zoom camera. */
-export const MAX_FIGHTER_SEPARATION = toFixed(700);
 
 /** Physics & timing constants (in fixed units per frame or frame counts). */
 export const GROUND_FRICTION = toFixed(0.72);

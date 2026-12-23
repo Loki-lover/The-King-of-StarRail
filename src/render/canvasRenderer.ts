@@ -274,8 +274,8 @@ export class CanvasRenderer {
     this.vfx.renderPopupsHD(hCtx, camX, camY);
     hCtx.restore();
 
-    // Crisp HD HUD (portraits, HP/Toughness/SP/Ult, announcements, Stage Minimap, Super Flash cut-in)
-    this.hud.render(hCtx, state, defs, stage, this.camera, this.sprites);
+    // Crisp HD HUD (portraits, HP/Toughness/SP/Ult, announcements, Super Flash cut-in)
+    this.hud.render(hCtx, state, defs, this.sprites);
 
     // Crisp HD F1 Debug Telemetry text panel
     if (this.showDebug) {

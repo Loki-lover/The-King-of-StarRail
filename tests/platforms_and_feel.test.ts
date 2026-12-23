@@ -248,4 +248,20 @@ describe('Jumpable Platforms & Combat Feel Upgrades', () => {
     expect(state.fighters[0].airJumpsRemaining).toBe(1);
     expect(state.fighters[0].airDashesRemaining).toBe(1);
   });
+
+  it('allows fighters to stand all the way at opposite stage boundaries with zero horizontal separation limit', () => {
+    const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, {
+      stageId: 'penacony',
+      stage: PENACONY_STAGE,
+      skipIntro: true,
+    });
+    // Walk P1 continuously LEFT and P2 continuously RIGHT all the way to opposite ends of the 1280px stage!
+    for (let f = 0; f < 160; f++) {
+      stepSimulation(state, [InputBits.LEFT, InputBits.RIGHT], FIGHTER_ROSTER, STAGE_MAP);
+    }
+
+    expect(fromFixed(state.fighters[0].x)).toBeLessThanOrEqual(45);
+    expect(fromFixed(state.fighters[1].x)).toBeGreaterThanOrEqual(1235);
+    expect(fromFixed(state.fighters[1].x - state.fighters[0].x)).toBeGreaterThan(1180);
+  });
 });

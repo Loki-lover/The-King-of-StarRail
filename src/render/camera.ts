@@ -6,7 +6,7 @@ import type { GameState } from '@engine/types/state';
 /** Default world-space pixel height of panoramic multi-terrain stages (2160×520). */
 export const STAGE_IMAGE_HEIGHT = STAGE_HEIGHT;
 
-const MIN_CAMERA_ZOOM = 0.8;
+const MIN_CAMERA_ZOOM = 0.5;
 const BASE_CAMERA_ZOOM = 1.0;
 
 /**
@@ -77,11 +77,16 @@ export class FightingCamera {
     const sepY = Math.abs(f1y - f0y);
     const peakY = Math.max(f0y, f1y);
 
+    // Clamp minimum zoom dynamically to exact stage aspect bounds so zero black voids ever appear,
+    // while allowing full-stage zoom-out (e.g. 0.50x on 1280x720) when fighters stand at opposite ends!
+    const safeMinZoom = Math.max(MIN_CAMERA_ZOOM, VIEWPORT_WIDTH / worldW, VIEWPORT_HEIGHT / worldH);
+
     // Dynamic Smash/BVN separation zoom (keeps fighters large at close range, zooms out smoothly when apart!)
-    const neededW = sepX + 190;
+    const padX = Math.max(116, 190 - Math.max(0, sepX - 520) * 0.14);
+    const neededW = sepX + padX;
     const neededH = sepY + 180;
-    const fitZoomX = Math.min(BASE_CAMERA_ZOOM, Math.max(MIN_CAMERA_ZOOM, VIEWPORT_WIDTH / neededW));
-    const fitZoomY = Math.min(BASE_CAMERA_ZOOM, Math.max(MIN_CAMERA_ZOOM, VIEWPORT_HEIGHT / neededH));
+    const fitZoomX = Math.min(BASE_CAMERA_ZOOM, Math.max(safeMinZoom, VIEWPORT_WIDTH / neededW));
+    const fitZoomY = Math.min(BASE_CAMERA_ZOOM, Math.max(safeMinZoom, VIEWPORT_HEIGHT / neededH));
     let desiredZoom = Math.min(fitZoomX, fitZoomY);
 
     if (state.superFlashFrames > 0) {
@@ -90,9 +95,9 @@ export class FightingCamera {
       desiredZoom = Math.max(desiredZoom, 1.045);
     }
 
-    this.targetZoom = desiredZoom;
+    this.targetZoom = Math.max(safeMinZoom, desiredZoom);
     if (!this.initialized) {
-      this.zoom = desiredZoom;
+      this.zoom = this.targetZoom;
     } else {
       this.zoom += (this.targetZoom - this.zoom) * 0.1;
       // Snap cleanly to 1.0 when within 0.002 so resting close-up stays crisp integer-locked!
@@ -101,9 +106,8 @@ export class FightingCamera {
       }
     }
 
-    // Clamp zoom safely so visible viewport never exceeds stage height/width.
-    const safeMinZoom = Math.max(VIEWPORT_WIDTH / worldW, VIEWPORT_HEIGHT / worldH);
     const effectiveZoom = Math.max(safeMinZoom, this.zoom);
+    this.zoom = effectiveZoom;
 
     const halfVisW = (VIEWPORT_WIDTH * 0.5) / effectiveZoom;
     const halfVisH = (VIEWPORT_HEIGHT * 0.5) / effectiveZoom;

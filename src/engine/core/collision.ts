@@ -2,7 +2,7 @@ import { type AABB, aabbIntersects, fpClamp, fpMax, fpMin, toFixed } from '../ma
 import type { BoxDef, FighterDef } from '../types/fighter';
 import type { StageDef } from '../types/stage';
 import type { FighterState, ProjectileState, PuppetState } from '../types/state';
-import { MAX_FIGHTER_SEPARATION, STAGE_MAX_X, STAGE_MIN_X } from './constants';
+import { STAGE_MAX_X, STAGE_MIN_X } from './constants';
 
 const STAGE_WALL_MARGIN = toFixed(44);
 
@@ -136,21 +136,7 @@ export function resolvePushboxes(
     }
   }
 
-  // Clamp both fighters to stage walls.
+  // Clamp both fighters to stage walls (zero horizontal separation cap: fighters can stand at opposite ends!).
   f0.x = fpClamp(f0.x, minX, maxX);
   f1.x = fpClamp(f1.x, minX, maxX);
-
-  // Enforce maximum horizontal separation so fighters never leave the fighting camera.
-  const dist = f1.x - f0.x;
-  const absDist = dist < 0 ? -dist : dist;
-  if (absDist > MAX_FIGHTER_SEPARATION) {
-    const excess = Math.trunc((absDist - MAX_FIGHTER_SEPARATION + 1) / 2);
-    if (dist > 0) {
-      f0.x += excess;
-      f1.x -= excess;
-    } else {
-      f0.x -= excess;
-      f1.x += excess;
-    }
-  }
 }
