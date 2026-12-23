@@ -16,7 +16,8 @@ export type PathType =
   | 'harmony'
   | 'nihility'
   | 'preservation'
-  | 'abundance';
+  | 'abundance'
+  | 'remembrance';
 
 export type FighterActionId =
   | 'idle'
@@ -36,6 +37,7 @@ export type FighterActionId =
   | 'wakeup'
   | 'ko'
   | 'victory'
+  | 'puppet_hold'
   | 'attack';
 
 export type MoveId =
@@ -172,6 +174,8 @@ export interface FighterDef {
   airHurtbox: BoxDef;
   ultimateTitle: string;
   enhancedFormName?: string;
+  /** Enables independent Memosprite Puppet mechanics (e.g., Aglaea + Garmentmaker). */
+  hasPuppet?: boolean;
   palette: FighterPalette;
   moves: Record<'light_1' | 'light_2' | 'heavy' | 'air_attack' | 'skill' | 'ultimate', MoveDef> &
     Partial<Record<'light_3' | 'enhanced_skill', MoveDef>>;

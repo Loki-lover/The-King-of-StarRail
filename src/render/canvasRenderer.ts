@@ -122,7 +122,13 @@ export class CanvasRenderer {
         ? [1, 0]
         : [0, 1];
 
+    // Render Aglaea's dynamic procedural Golden Silk Bezier Threads & Swap Lightning Chord behind/between fighters!
     for (const idx of drawOrder) {
+      this.drawPuppetThreads(ctx, state.fighters[idx], stage, camX, camY, state.frame);
+    }
+
+    for (const idx of drawOrder) {
+      this.drawPuppet(ctx, state.fighters[idx], stage, camX, camY, state.frame);
       this.drawFighter(
         ctx,
         state.fighters[idx],
@@ -315,7 +321,12 @@ export class CanvasRenderer {
       const anchorY = (sprite.rect.anchorY ?? sprite.rect.h) * sprite.scale;
 
       ctx.save();
-      ctx.globalAlpha = g.alpha;
+      if (g.fighterId === 'aglaea' && g.enhanced) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = g.alpha * 0.72;
+      } else {
+        ctx.globalAlpha = g.alpha;
+      }
       ctx.translate(sx, sy);
       ctx.scale(g.facing, 1);
       ctx.imageSmoothingEnabled = false;
@@ -349,6 +360,185 @@ export class CanvasRenderer {
     return bestY;
   }
 
+  private drawPuppetThreads(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    stage: StageDef,
+    camX: number,
+    camY: number,
+    globalFrame: number,
+  ): void {
+    const puppet = fighter.puppet;
+    if (!puppet) return;
+
+    // 1. Bold flashing golden lightning beam on Weave Swap ("织命换位")!
+    if (puppet.swapBeamFrames > 0) {
+      const x1 = Math.round(fromFixed(puppet.swapFromX) - camX);
+      const y1 = Math.round(stage.floorImageY - fromFixed(puppet.swapFromY) - camY);
+      const x2 = Math.round(fromFixed(puppet.swapToX) - camX);
+      const y2 = Math.round(stage.floorImageY - fromFixed(puppet.swapToY) - camY);
+      const t = puppet.swapBeamFrames / 12;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      // Wide outer golden lightning glow
+      ctx.strokeStyle = `rgba(250, 204, 21, ${(0.75 * t).toFixed(2)})`;
+      ctx.lineWidth = Math.max(2, Math.round(6 * t));
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      const steps = 6;
+      for (let s = 1; s < steps; s++) {
+        const u = s / steps;
+        const jx = x1 + (x2 - x1) * u;
+        const jy =
+          y1 +
+          (y2 - y1) * u +
+          Math.sin(globalFrame * 1.9 + s * 2.4) * (5 * t);
+        ctx.lineTo(Math.round(jx), Math.round(jy));
+      }
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      // Razor-sharp white-gold inner silk filament
+      ctx.strokeStyle = `rgba(255, 251, 235, ${(0.95 * t).toFixed(2)})`;
+      ctx.lineWidth = Math.max(1, Math.round(2 * t));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (!puppet.active) return;
+
+    // 2. Real-time luminous golden Bezier silk threads linking Aglaea's fingertips to Garmentmaker's back!
+    const fx = Math.round(fromFixed(fighter.x) + fighter.facing * 14 - camX);
+    const fy = Math.round(stage.floorImageY - fromFixed(fighter.y) - 52 - camY);
+    const px = Math.round(fromFixed(puppet.x) - puppet.facing * 6 - camX);
+    const py = Math.round(stage.floorImageY - fromFixed(puppet.y) - 44 - camY);
+
+    const channeling = fighter.action === 'puppet_hold';
+    const empowered = fighter.enhancedFrames > 0 || puppet.action === 'ult' || puppet.action === 'scissor';
+    const sag = channeling ? 14 : 24;
+    const midX = (fx + px) * 0.5;
+    const midY = (fy + py) * 0.5 + sag + Math.sin(globalFrame * 0.18) * 3;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    // Primary golden silk thread
+    ctx.strokeStyle = channeling
+      ? 'rgba(254, 240, 138, 0.88)'
+      : empowered
+        ? 'rgba(250, 204, 21, 0.68)'
+        : 'rgba(250, 204, 21, 0.38)';
+    ctx.lineWidth = channeling ? 2 : 1.25;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.quadraticCurveTo(midX, midY, px, py);
+    ctx.stroke();
+
+    // Secondary delicate harmonic thread
+    ctx.strokeStyle = channeling
+      ? 'rgba(255, 255, 255, 0.62)'
+      : 'rgba(253, 224, 71, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy + 4);
+    ctx.quadraticCurveTo(midX, midY - 8 + Math.cos(globalFrame * 0.22) * 3, px, py + 6);
+    ctx.stroke();
+
+    // Animated golden lightning pulse traveling along thread during Puppet Channeling!
+    if (channeling || empowered) {
+      const u = (globalFrame % 18) / 18;
+      const inv = 1 - u;
+      const bx = inv * inv * fx + 2 * inv * u * midX + u * u * px;
+      const by = inv * inv * fy + 2 * inv * u * midY + u * u * py;
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(Math.round(bx) - 2, Math.round(by) - 2, 4, 4);
+    }
+    ctx.restore();
+  }
+
+  private drawPuppet(
+    ctx: CanvasRenderingContext2D,
+    fighter: FighterState,
+    stage: StageDef,
+    camX: number,
+    camY: number,
+    globalFrame: number,
+  ): void {
+    const puppet = fighter.puppet;
+    if (!puppet || !puppet.active) return;
+
+    const clipKey = `puppet_${puppet.action}`;
+    const sprite = this.sprites.resolveFrame(fighter.fighterId, clipKey, puppet.actionFrame, true);
+
+    const worldX = fromFixed(puppet.x);
+    const worldY = fromFixed(puppet.y);
+    const hoverBob =
+      puppet.action === 'idle' ? Math.round(Math.sin(globalFrame * 0.16) * 2.5) : 0;
+    const sx = Math.round(worldX - camX);
+    const sy = Math.round(stage.floorImageY - worldY - camY) + hoverBob;
+
+    // Soft floating shadow projected onto ground below Garmentmaker.
+    const shadowY = Math.round(stage.floorImageY - camY);
+    const shadowScale = Math.max(0.32, 1 - worldY / 210);
+    ctx.save();
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(sx, shadowY + 2, Math.round(18 * shadowScale), 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (!sprite) {
+      // Crisp procedural golden mannequin placeholder until sprite sheet loads.
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.scale(puppet.facing, 1);
+      ctx.fillStyle = '#fef3c7';
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, -64);
+      ctx.lineTo(14, -44);
+      ctx.lineTo(8, -14);
+      ctx.lineTo(-8, -14);
+      ctx.lineTo(-14, -44);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const { image, rect, scale } = sprite;
+    const anchorX = (rect.anchorX ?? rect.w / 2) * scale;
+    const anchorY = (rect.anchorY ?? rect.h) * scale;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    // Warm golden ethereal halo behind Garmentmaker
+    const haloGrad = ctx.createRadialGradient(0, -40, 4, 0, -40, 34);
+    haloGrad.addColorStop(0, 'rgba(253, 224, 71, 0.34)');
+    haloGrad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+    ctx.fillStyle = haloGrad;
+    ctx.beginPath();
+    ctx.arc(0, -40, 34, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.scale(puppet.facing, 1);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      image,
+      rect.x,
+      rect.y,
+      rect.w,
+      rect.h,
+      Math.round(-anchorX),
+      Math.round(-anchorY),
+      Math.round(rect.w * scale),
+      Math.round(rect.h * scale),
+    );
+    ctx.restore();
+  }
+
   private drawFighter(
     ctx: CanvasRenderingContext2D,
     fighter: FighterState,
@@ -360,10 +550,16 @@ export class CanvasRenderer {
     inHitstop: boolean,
   ): void {
     const clipKey = this.resolveClipKey(fighter);
+    // For Aglaea's stationary Puppet-Master Channeling (`puppet_hold`), play F1-F2 (ticks 0..9)
+    // once to raise hands, then loop F3-F6 (ticks 10..29) seamlessly forever while Heavy is held!
+    const effectiveFrame =
+      clipKey === 'puppet_hold' && fighter.actionFrame >= 10
+        ? 10 + ((fighter.actionFrame - 10) % 20)
+        : fighter.actionFrame;
     const sprite = this.sprites.resolveFrame(
       fighter.fighterId,
       clipKey,
-      fighter.actionFrame,
+      effectiveFrame,
       fighter.enhancedFrames > 0,
     );
 
@@ -426,13 +622,19 @@ export class CanvasRenderer {
       ctx.globalAlpha = 0.65;
     }
 
-    // Firefly Complete Combustion / Crimson Wings layered awakening visual!
+    // Enhanced Install Aura (Firefly Complete Combustion crimson vs Aglaea Supreme Stance radiant gold!)
     if (fighter.enhancedFrames > 0) {
       const auraPulse = 36 + Math.sin(globalFrame * 0.25) * 4;
       const grad = ctx.createRadialGradient(0, -40, 4, 0, -40, auraPulse);
-      grad.addColorStop(0, 'rgba(255, 77, 46, 0.44)');
-      grad.addColorStop(0.6, 'rgba(239, 68, 68, 0.22)');
-      grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      if (fighter.fighterId === 'aglaea') {
+        grad.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
+        grad.addColorStop(0.6, 'rgba(245, 158, 11, 0.20)');
+        grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      } else {
+        grad.addColorStop(0, 'rgba(255, 77, 46, 0.44)');
+        grad.addColorStop(0.6, 'rgba(239, 68, 68, 0.22)');
+        grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      }
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(0, -40, auraPulse, 0, Math.PI * 2);

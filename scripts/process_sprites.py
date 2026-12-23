@@ -52,6 +52,10 @@ def is_bg_like(r: int, g: int, b: int, bg: tuple[int, int, int], tol: float) -> 
     if bg[0] > 180 and bg[2] > 180 and bg[1] < 90:
         if r > 125 and b > 125 and g < min(r, b) - 46 and abs(r - b) < 80:
             return True
+    # Bright chroma-key green (#00FF00) background detection (protects light-teal eyes & gold dress!)
+    if bg[1] > 180 and bg[0] < 95 and bg[2] < 95:
+        if g > 130 and g > max(r, b) + 42 and abs(r - b) < 75:
+            return True
     return False
 
 
@@ -139,6 +143,47 @@ def remove_background_floodfill(
                 r, g, b, a = px[x, y]
                 cap = min(r, b, g + 16)
                 px[x, y] = (cap, g, cap, a)
+    elif bg[1] > 180 and bg[0] < 95 and bg[2] < 95:
+        # Strict enclosed pure-green pocket removal (between arms/legs/ribbons; protects light-teal eyes where b > 125!)
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a > 0 and g > 175 and r < 95 and b < 95 and g - max(r, b) > 75:
+                    px[x, y] = (0, 0, 0, 0)
+
+        # 2-pass anti-halo chroma-green edge despill + global gold-thread green spill neutralization!
+        # (Protects light-teal eyes where g - b < 32 while turning lime-tinted golden glow threads back to pure radiant gold!)
+        for _ in range(2):
+            to_clear_g: list[tuple[int, int]] = []
+            for y in range(1, h - 1):
+                for x in range(1, w - 1):
+                    r, g, b, a = px[x, y]
+                    if a == 0:
+                        continue
+                    touches_alpha = (
+                        px[x - 1, y][3] == 0
+                        or px[x + 1, y][3] == 0
+                        or px[x, y - 1][3] == 0
+                        or px[x, y + 1][3] == 0
+                    )
+                    if touches_alpha and g > max(r, b) + 18 and g > 115 and r < 135 and b < 115:
+                        to_clear_g.append((x, y))
+            for x, y in to_clear_g:
+                px[x, y] = (0, 0, 0, 0)
+
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a == 0:
+                    continue
+                if g > r + 6 and g > b + 30:
+                    # Pure low-red green dust -> transparent; warm yellow-green spill on gold threads -> pure radiant gold!
+                    if r < 95 and b < 90 and g > 125:
+                        px[x, y] = (0, 0, 0, 0)
+                    else:
+                        new_g = min(g, int(round(r * 0.88 + b * 0.12)))
+                        new_r = min(255, int(round(r * 1.06)))
+                        px[x, y] = (new_r, new_g, b, a)
     elif bg[0] > 235 and bg[1] > 235 and bg[2] > 235:
         if cut_white_pockets:
             # Opt-in: remove sizable enclosed pure-white pockets trapped inside closed fiery rings.

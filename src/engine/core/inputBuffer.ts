@@ -113,13 +113,24 @@ export function updateInputBuffers(fighter: FighterState, def: FighterDef): void
   }
 
   let requested: MoveId | null = null;
-  if (isJustPressed(fighter, InputBits.ULTIMATE)) {
+  if (fighter.action === 'puppet_hold') {
+    // While channeling Garmentmaker, Light/Skill/Directions route to the puppet inside simulation.ts;
+    // only Ultimate overrides channeling immediately.
+    if (isJustPressed(fighter, InputBits.ULTIMATE)) {
+      requested = 'ultimate';
+    }
+  } else if (isJustPressed(fighter, InputBits.ULTIMATE)) {
     requested = 'ultimate';
   } else if (isJustPressed(fighter, InputBits.SKILL)) {
     requested =
       fighter.enhancedFrames > 0 && def.moves.enhanced_skill ? 'enhanced_skill' : 'skill';
   } else if (isJustPressed(fighter, InputBits.HEAVY)) {
-    requested = airborne ? 'air_attack' : 'heavy';
+    // Puppet-master fighters handle grounded HEAVY via dual-mode Tap Swap vs Hold Channeling.
+    if (airborne) {
+      requested = 'air_attack';
+    } else if (!def.hasPuppet) {
+      requested = 'heavy';
+    }
   } else if (isJustPressed(fighter, InputBits.LIGHT)) {
     if (airborne) {
       requested = 'air_attack';

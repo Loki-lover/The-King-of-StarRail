@@ -21,6 +21,7 @@ import {
 import {
   AIR_DASH_DURATION,
   AIR_FRICTION,
+  animFrames,
   COMBO_SCALING_MIN_PCT,
   COMBO_SCALING_STEP_PCT,
   COYOTE_TIME_FRAMES,
@@ -91,6 +92,280 @@ const PLATFORM_FOOT_MARGIN = toFixed(10);
 const AIR_DRIFT_ACCEL = toFixed(0.36);
 const EMPTY_PLATFORMS: readonly PlatformDef[] = [];
 
+/** Deterministic Puppet-Master (Aglaea + Garmentmaker) tuning constants. */
+const PUPPET_HOLD_THRESHOLD_TICKS = 10; // >= 10 ticks hold -> Puppet Channeling; release < 10 -> Tap Swap!
+const PUPPET_MAX_RADIUS = toFixed(270); // Half-screen max puppet operating radius from Aglaea
+const PUPPET_MIN_Y = toFixed(14);
+const PUPPET_MAX_Y = toFixed(176);
+const PUPPET_GLIDE_SPEED = toFixed(5.4);
+const PUPPET_COOP_DASH_SPEED = toFixed(6.8);
+const PUPPET_SUMMON_FRAMES = animFrames(4); // 20 ticks
+const PUPPET_SCISSOR_FRAMES = animFrames(5); // 25 ticks
+const PUPPET_COOP_FRAMES = animFrames(5); // 25 ticks
+const PUPPET_ULT_FRAMES = animFrames(6); // 30 ticks
+
+function summonPuppetNearFighter(fighter: FighterState, offsetPx = 70): void {
+  const puppet = fighter.puppet;
+  if (!puppet) return;
+  puppet.active = true;
+  puppet.x = fpClamp(fighter.x + fighter.facing * toFixed(offsetPx), STAGE_MIN_X, STAGE_MAX_X);
+  puppet.y = Math.max(PUPPET_MIN_Y, fighter.y + toFixed(18));
+  puppet.vx = 0;
+  puppet.vy = 0;
+  puppet.facing = fighter.facing;
+  puppet.action = 'summon';
+  puppet.actionFrame = 0;
+  puppet.hasHitCurrentAction = false;
+  puppet.pendingCoopDelay = 0;
+}
+
+function triggerPuppetUltSlash(fighter: FighterState, opponent: FighterState): void {
+  const puppet = fighter.puppet;
+  if (!puppet) return;
+  const behindSide: 1 | -1 = fighter.facing;
+  puppet.active = true;
+  puppet.x = fpClamp(opponent.x + behindSide * toFixed(54), STAGE_MIN_X, STAGE_MAX_X);
+  puppet.y = Math.max(PUPPET_MIN_Y, opponent.y + toFixed(14));
+  puppet.vx = 0;
+  puppet.vy = 0;
+  puppet.facing = (opponent.x >= puppet.x ? 1 : -1) as 1 | -1;
+  puppet.action = 'ult';
+  puppet.actionFrame = 0;
+  puppet.hasHitCurrentAction = false;
+  puppet.pendingCoopDelay = 0;
+}
+
+function scheduleSupremeStanceCoop(fighter: FighterState, opponent: FighterState): void {
+  const puppet = fighter.puppet;
+  if (!puppet || fighter.enhancedFrames <= 0) return;
+  if (puppet.active && (puppet.action === 'ult' || puppet.action === 'scissor')) return;
+  const oppBackDir: 1 | -1 = fighter.x <= opponent.x ? 1 : -1;
+  puppet.active = true;
+  puppet.x = fpClamp(opponent.x + oppBackDir * toFixed(52), STAGE_MIN_X, STAGE_MAX_X);
+  puppet.y = Math.max(PUPPET_MIN_Y, opponent.y + toFixed(12));
+  puppet.vx = 0;
+  puppet.vy = 0;
+  puppet.facing = (opponent.x >= puppet.x ? 1 : -1) as 1 | -1;
+  puppet.action = 'idle';
+  puppet.actionFrame = 0;
+  puppet.hasHitCurrentAction = false;
+  puppet.pendingCoopDelay = 6; // 100ms rhythmic master-and-puppet pincer delay!
+}
+
+function triggerPuppetSwap(
+  state: GameState,
+  fighter: FighterState,
+  opponent: FighterState,
+  def: FighterDef,
+  events: SimEvent[],
+): void {
+  const puppet = fighter.puppet;
+  if (!puppet || !puppet.active) return;
+
+  const oldFx = fighter.x;
+  const oldFy = fighter.y;
+  const oldPx = puppet.x;
+  const oldPy = puppet.y;
+
+  // Record flashing golden swap chord endpoints!
+  puppet.swapFromX = oldFx;
+  puppet.swapFromY = oldFy + toFixed(42);
+  puppet.swapToX = oldPx;
+  puppet.swapToY = oldPy + toFixed(42);
+  puppet.swapBeamFrames = 12;
+
+  // Swap positions cleanly!
+  fighter.x = fpClamp(oldPx, STAGE_MIN_X, STAGE_MAX_X);
+  if (oldPy <= toFixed(28)) {
+    fighter.y = 0;
+    fighter.grounded = true;
+    fighter.standingPlatformId = null;
+    fighter.vy = 0;
+  } else {
+    fighter.y = oldPy;
+    fighter.grounded = false;
+    fighter.standingPlatformId = null;
+    fighter.vy = toFixed(1.2);
+  }
+  fighter.vx = 0;
+  fighter.facing = (opponent.x >= fighter.x ? 1 : -1) as 1 | -1;
+  fighter.invincibleFrames = Math.max(fighter.invincibleFrames, 14); // ~0.23s swap invincibility!
+
+  puppet.x = fpClamp(oldFx, STAGE_MIN_X, STAGE_MAX_X);
+  puppet.y = Math.max(PUPPET_MIN_Y, oldFy + toFixed(16));
+  puppet.vx = 0;
+  puppet.vy = 0;
+  puppet.facing = (opponent.x >= puppet.x ? 1 : -1) as 1 | -1;
+  puppet.action = 'summon';
+  puppet.actionFrame = 10; // Fast 2x materialize transition on swap!
+  puppet.hasHitCurrentAction = false;
+
+  // Trigger Aglaea's 4f Golden Thread Swap animation (`heavy`).
+  startMove(state, fighter, def, 'heavy', events);
+
+  // Immediately evaluate Golden Lightning Thread line-pierce hit against opponent!
+  if (opponent.invincibleFrames <= 0) {
+    const minX = Math.min(puppet.swapFromX, puppet.swapToX) - toFixed(10);
+    const maxX = Math.max(puppet.swapFromX, puppet.swapToX) + toFixed(10);
+    const minY = Math.min(puppet.swapFromY, puppet.swapToY) - toFixed(24);
+    const maxY = Math.max(puppet.swapFromY, puppet.swapToY) + toFixed(24);
+    const oppTop = opponent.y + toFixed(74);
+    const oppBot = opponent.y;
+    const oppLeft = opponent.x - toFixed(18);
+    const oppRight = opponent.x + toFixed(18);
+    if (oppRight >= minX && oppLeft <= maxX && oppTop >= minY && oppBot <= maxY) {
+      const move = def.moves.heavy;
+      applyPendingHits(
+        state,
+        [
+          {
+            attackerIdx: fighter.playerIndex,
+            defenderIdx: opponent.playerIndex,
+            x: opponent.x,
+            y: opponent.y + toFixed(40),
+            damage: move.damage,
+            chipDamage: move.chipDamage,
+            toughnessDamage: move.toughnessDamage,
+            guardToughnessDamage: move.guardToughnessDamage,
+            hitstun: move.hitstun,
+            blockstun: move.blockstun,
+            hitstop: move.hitstop,
+            knockbackX: move.knockbackX,
+            knockbackY: move.knockbackY,
+            causesKnockdown: false,
+            spGainOnConnect: 0,
+            energyGainOnHit: move.energyGainOnHit,
+            energyGainOnBlock: move.energyGainOnBlock,
+            attackerRemainingFrames: move.totalFrames,
+            heavy: true,
+            element: def.element,
+          },
+        ],
+        events,
+      );
+    }
+  }
+}
+
+function stepPuppet(
+  fighter: FighterState,
+  opponent: FighterState,
+  def: FighterDef,
+): void {
+  const puppet = fighter.puppet;
+  if (!puppet) return;
+
+  if (puppet.swapBeamFrames > 0) {
+    puppet.swapBeamFrames -= 1;
+  }
+
+  if (!puppet.active) return;
+
+  // Despawn cleanly if owner is KO'd.
+  if (fighter.action === 'ko') {
+    puppet.active = false;
+    return;
+  }
+
+  // Handle Supreme Stance delayed co-op slash trigger.
+  if (puppet.pendingCoopDelay > 0) {
+    puppet.pendingCoopDelay -= 1;
+    if (puppet.pendingCoopDelay === 0) {
+      puppet.facing = (opponent.x >= puppet.x ? 1 : -1) as 1 | -1;
+      puppet.action = 'coop';
+      puppet.actionFrame = 0;
+      puppet.hasHitCurrentAction = false;
+    }
+  }
+
+  puppet.actionFrame += 1;
+
+  switch (puppet.action) {
+    case 'summon': {
+      puppet.vx = 0;
+      puppet.vy = 0;
+      if (puppet.actionFrame >= PUPPET_SUMMON_FRAMES) {
+        puppet.action = 'idle';
+        puppet.actionFrame = 0;
+      }
+      break;
+    }
+
+    case 'scissor': {
+      puppet.vx = fpMul(puppet.vx, toFixed(0.75));
+      puppet.vy = fpMul(puppet.vy, toFixed(0.75));
+      if (puppet.actionFrame === 6) {
+        puppet.vx = puppet.facing * toFixed(3.8);
+      }
+      if (puppet.actionFrame >= PUPPET_SCISSOR_FRAMES) {
+        puppet.action = 'idle';
+        puppet.actionFrame = 0;
+        puppet.hasHitCurrentAction = false;
+      }
+      break;
+    }
+
+    case 'coop': {
+      if (puppet.actionFrame >= 5 && puppet.actionFrame <= 14) {
+        puppet.vx = puppet.facing * PUPPET_COOP_DASH_SPEED;
+      } else {
+        puppet.vx = fpMul(puppet.vx, toFixed(0.72));
+      }
+      puppet.vy = 0;
+      if (puppet.actionFrame >= PUPPET_COOP_FRAMES) {
+        puppet.action = 'idle';
+        puppet.actionFrame = 0;
+        puppet.hasHitCurrentAction = false;
+      }
+      break;
+    }
+
+    case 'ult': {
+      puppet.vx = puppet.actionFrame >= 10 && puppet.actionFrame <= 16 ? puppet.facing * toFixed(3.4) : 0;
+      puppet.vy = 0;
+      if (puppet.actionFrame >= PUPPET_ULT_FRAMES) {
+        puppet.action = 'idle';
+        puppet.actionFrame = 0;
+        puppet.hasHitCurrentAction = false;
+      }
+      break;
+    }
+
+    case 'glide': {
+      if (fighter.action !== 'puppet_hold') {
+        puppet.action = 'idle';
+        puppet.actionFrame = 0;
+        puppet.vx = 0;
+        puppet.vy = 0;
+      }
+      break;
+    }
+
+    case 'idle': {
+      puppet.vx = fpMul(puppet.vx, toFixed(0.75));
+      puppet.vy = fpMul(puppet.vy, toFixed(0.75));
+      // Gently face opponent while hovering on standby.
+      if (puppet.actionFrame % 8 === 0) {
+        puppet.facing = (opponent.x >= puppet.x ? 1 : -1) as 1 | -1;
+      }
+      break;
+    }
+  }
+
+  // Integrate Garmentmaker position and enforce half-screen operating radius from Aglaea!
+  puppet.x += puppet.vx;
+  puppet.y += puppet.vy;
+  const maxRight = Math.min(STAGE_MAX_X, fighter.x + PUPPET_MAX_RADIUS);
+  const maxLeft = Math.max(STAGE_MIN_X, fighter.x - PUPPET_MAX_RADIUS);
+  if (puppet.action !== 'ult' && puppet.action !== 'coop') {
+    puppet.x = fpClamp(puppet.x, maxLeft, maxRight);
+  } else {
+    puppet.x = fpClamp(puppet.x, STAGE_MIN_X, STAGE_MAX_X);
+  }
+  puppet.y = fpClamp(puppet.y, PUPPET_MIN_Y, PUPPET_MAX_Y);
+  void def;
+}
+
 function getDef(roster: Record<string, FighterDef>, id: string): FighterDef {
   const def = roster[id];
   if (!def) {
@@ -141,6 +416,19 @@ function startMove(
 
   if (move.enhancedInstallFrames && move.enhancedInstallFrames > 0) {
     fighter.enhancedFrames = move.enhancedInstallFrames;
+  }
+
+  // Puppet-master hooks: Ultimate summons/triggers Garmentmaker X-Slash; Supreme Stance light attacks queue pincer Co-op!
+  if (def.hasPuppet && fighter.puppet) {
+    const opponent = state.fighters[fighter.playerIndex === 0 ? 1 : 0];
+    if (moveId === 'ultimate') {
+      triggerPuppetUltSlash(fighter, opponent);
+    } else if (
+      fighter.enhancedFrames > 0 &&
+      (moveId === 'light_1' || moveId === 'light_2' || moveId === 'light_3' || moveId === 'air_attack')
+    ) {
+      scheduleSupremeStanceCoop(fighter, opponent);
+    }
   }
 
   if (move.superFlashFrames && move.superFlashFrames > 0) {
@@ -450,6 +738,18 @@ function stepFighterBehavior(
         }
       }
 
+      // Aglaea Skill ("织命唤灵") at F2 (tick 6): summon Garmentmaker if absent, or command Co-op Dash-Slash!
+      if (def.hasPuppet && fighter.puppet && move.id === 'skill' && fighter.actionFrame === 6) {
+        if (!fighter.puppet.active) {
+          summonPuppetNearFighter(fighter, 74);
+        } else {
+          fighter.puppet.facing = (opponent.x >= fighter.puppet.x ? 1 : -1) as 1 | -1;
+          fighter.puppet.action = 'coop';
+          fighter.puppet.actionFrame = 0;
+          fighter.puppet.hasHitCurrentAction = false;
+        }
+      }
+
       if (move.projectile && fighter.actionFrame === move.projectile.spawnFrame) {
         const pDef = move.projectile;
         const enhancedBoost =
@@ -674,11 +974,89 @@ function stepFighterBehavior(
       return;
     }
 
+    case 'puppet_hold': {
+      // Stationary Puppet-Master Channeling ("提线操偶"):
+      // Aglaea remains poised in place while directional & attack inputs steer Garmentmaker!
+      fighter.vx = 0;
+      fighter.heavyHoldFrames = 0;
+
+      if (fighter.bufferedMove === 'ultimate') {
+        if (startMove(state, fighter, def, 'ultimate', events)) {
+          consumeBufferedMove(fighter);
+          return;
+        }
+      }
+
+      const puppet = fighter.puppet;
+      if (!hasInput(input, InputBits.HEAVY) || !puppet || !puppet.active) {
+        fighter.action = 'idle';
+        fighter.actionFrame = 0;
+        return;
+      }
+
+      if (puppet.action === 'idle' || puppet.action === 'glide') {
+        const steerX = hasInput(input, InputBits.RIGHT) ? 1 : hasInput(input, InputBits.LEFT) ? -1 : 0;
+        const steerY = hasInput(input, InputBits.UP) ? 1 : hasInput(input, InputBits.DOWN) ? -1 : 0;
+
+        if (isJustPressed(fighter, InputBits.LIGHT) || isJustPressed(fighter, InputBits.SKILL)) {
+          puppet.facing =
+            steerX !== 0
+              ? (steerX as 1 | -1)
+              : ((opponent.x >= puppet.x ? 1 : -1) as 1 | -1);
+          puppet.action = 'scissor';
+          puppet.actionFrame = 0;
+          puppet.hasHitCurrentAction = false;
+          puppet.vx = 0;
+          puppet.vy = 0;
+        } else if (steerX !== 0 || steerY !== 0) {
+          puppet.vx = steerX * PUPPET_GLIDE_SPEED;
+          puppet.vy = steerY * PUPPET_GLIDE_SPEED;
+          if (steerX !== 0) puppet.facing = steerX as 1 | -1;
+          if (puppet.action !== 'glide') {
+            puppet.action = 'glide';
+            puppet.actionFrame = 0;
+          }
+        } else {
+          puppet.vx = 0;
+          puppet.vy = 0;
+          if (puppet.action !== 'idle') {
+            puppet.action = 'idle';
+            puppet.actionFrame = 0;
+          }
+        }
+      }
+      return;
+    }
+
     case 'idle':
     case 'walk_f':
     case 'walk_b':
     case 'crouch':
     case 'guard': {
+      // 0. Dual-Mode HEAVY for Puppet-Master fighters (Tap -> Weave Swap, Hold -> Puppet Channeling)!
+      if (def.hasPuppet && fighter.puppet && fighter.grounded && fighter.action !== 'guard') {
+        if (hasInput(input, InputBits.HEAVY)) {
+          if (!fighter.puppet.active) {
+            summonPuppetNearFighter(fighter, 68);
+          }
+          fighter.heavyHoldFrames += 1;
+          if (fighter.heavyHoldFrames >= PUPPET_HOLD_THRESHOLD_TICKS) {
+            fighter.action = 'puppet_hold';
+            fighter.actionFrame = 0;
+            fighter.vx = 0;
+            fighter.heavyHoldFrames = 0;
+            return;
+          }
+        } else if (fighter.heavyHoldFrames > 0) {
+          const wasTap = fighter.heavyHoldFrames < PUPPET_HOLD_THRESHOLD_TICKS;
+          fighter.heavyHoldFrames = 0;
+          if (wasTap && fighter.puppet.active) {
+            triggerPuppetSwap(state, fighter, opponent, def, events);
+            return;
+          }
+        }
+      }
+
       // 1. Check buffered attacks first!
       if (fighter.bufferedMove) {
         const moveId: MoveId =
@@ -768,7 +1146,11 @@ function stepFighterBehavior(
           fighter.action = 'walk_f';
           fighter.actionFrame = 0;
         }
-        fighter.vx = def.walkSpeedF * fighter.facing;
+        const walkSpeed =
+          def.hasPuppet && fighter.enhancedFrames > 0
+            ? fpMul(def.walkSpeedF, toFixed(1.18))
+            : def.walkSpeedF;
+        fighter.vx = walkSpeed * fighter.facing;
         return;
       }
 
@@ -1252,6 +1634,112 @@ function resolveCombatHits(
     }
   }
 
+  // Check independent Memosprite Puppet active melee hitboxes (Scissor / Co-op / Ult)!
+  for (let i = 0; i < 2; i++) {
+    const ownerIdx = i as PlayerIndex;
+    const defenderIdx = (1 - i) as PlayerIndex;
+    const owner = state.fighters[ownerIdx];
+    const defender = state.fighters[defenderIdx];
+    const puppet = owner.puppet;
+    if (!puppet || !puppet.active || puppet.hasHitCurrentAction || defender.invincibleFrames > 0) {
+      continue;
+    }
+
+    let active = false;
+    let dmg = 0;
+    let chip = 0;
+    let tough = 0;
+    let gTough = 0;
+    let hStun = 20;
+    let bStun = 12;
+    let hStop = 6;
+    let kbX = toFixed(4.2);
+    let kbY = toFixed(1.6);
+    let boxW = toFixed(64);
+    let boxH = toFixed(56);
+    let boxOffX = toFixed(8);
+
+    if (puppet.action === 'scissor' && puppet.actionFrame >= 6 && puppet.actionFrame <= 15) {
+      active = true;
+      dmg = 94;
+      chip = 14;
+      tough = 24;
+      gTough = 12;
+      hStun = 22;
+      bStun = 14;
+      hStop = 7;
+      kbX = toFixed(4.8);
+      kbY = toFixed(2.4);
+      boxW = toFixed(66);
+      boxH = toFixed(58);
+      boxOffX = toFixed(6);
+    } else if (puppet.action === 'coop' && puppet.actionFrame >= 6 && puppet.actionFrame <= 15) {
+      active = true;
+      dmg = owner.enhancedFrames > 0 ? 52 : 96;
+      chip = 12;
+      tough = owner.enhancedFrames > 0 ? 12 : 24;
+      gTough = 10;
+      hStun = 20;
+      bStun = 12;
+      hStop = 6;
+      kbX = toFixed(4.0);
+      kbY = toFixed(1.2);
+      boxW = toFixed(72);
+      boxH = toFixed(54);
+      boxOffX = toFixed(10);
+    } else if (puppet.action === 'ult' && puppet.actionFrame >= 11 && puppet.actionFrame <= 22) {
+      active = true;
+      dmg = 112;
+      chip = 20;
+      tough = 28;
+      gTough = 16;
+      hStun = 28;
+      bStun = 16;
+      hStop = 8;
+      kbX = toFixed(6.2);
+      kbY = toFixed(4.6);
+      boxW = toFixed(86);
+      boxH = toFixed(70);
+      boxOffX = toFixed(-8);
+    }
+
+    if (!active) continue;
+
+    const pBox = {
+      x: puppet.facing === 1 ? puppet.x + boxOffX : puppet.x - boxOffX - boxW,
+      y: Math.max(0, puppet.y - toFixed(6)),
+      w: boxW,
+      h: boxH,
+    };
+    const hurtbox = getFighterHurtbox(defender, defs[defenderIdx]);
+    if (aabbIntersects(pBox, hurtbox)) {
+      const contact = aabbOverlapCenter(pBox, hurtbox);
+      puppet.hasHitCurrentAction = true;
+      pendingHits.push({
+        attackerIdx: ownerIdx,
+        defenderIdx,
+        x: contact.x,
+        y: contact.y,
+        damage: dmg,
+        chipDamage: chip,
+        toughnessDamage: tough,
+        guardToughnessDamage: gTough,
+        hitstun: hStun,
+        blockstun: bStun,
+        hitstop: hStop,
+        knockbackX: kbX,
+        knockbackY: kbY,
+        causesKnockdown: false,
+        spGainOnConnect: 0,
+        energyGainOnHit: 8,
+        energyGainOnBlock: 4,
+        attackerRemainingFrames: 0,
+        heavy: true,
+        element: defs[ownerIdx].element,
+      });
+    }
+  }
+
   if (pendingHits.length > 0) {
     applyPendingHits(state, pendingHits, events);
   }
@@ -1407,6 +1895,9 @@ export function stepSimulation(
   stepFighterPhysics(f0, def0, platforms, events);
   stepFighterPhysics(f1, def1, platforms, events);
   resolvePushboxes(f0, def0, f1, def1);
+
+  stepPuppet(f0, f1, def0);
+  stepPuppet(f1, f0, def1);
 
   stepProjectiles(state);
   resolveCombatHits(state, defs, events);

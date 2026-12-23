@@ -32,10 +32,23 @@ export class FightingCamera {
   }
 
   update(state: Readonly<GameState>): void {
-    const f0x = fromFixed(state.fighters[0].x);
-    const f1x = fromFixed(state.fighters[1].x);
-    const f0y = fromFixed(state.fighters[0].y);
-    const f1y = fromFixed(state.fighters[1].y);
+    let f0x = fromFixed(state.fighters[0].x);
+    let f1x = fromFixed(state.fighters[1].x);
+    let f0y = fromFixed(state.fighters[0].y);
+    let f1y = fromFixed(state.fighters[1].y);
+
+    // Puppet-Master camera framing: while channeling Garmentmaker, blend fighter focus to the
+    // midpoint between Aglaea and her puppet so the player watches both simultaneously!
+    const p0 = state.fighters[0].puppet;
+    if (state.fighters[0].action === 'puppet_hold' && p0?.active) {
+      f0x = (f0x + fromFixed(p0.x)) * 0.5;
+      f0y = Math.max(f0y, fromFixed(p0.y));
+    }
+    const p1 = state.fighters[1].puppet;
+    if (state.fighters[1].action === 'puppet_hold' && p1?.active) {
+      f1x = (f1x + fromFixed(p1.x)) * 0.5;
+      f1y = Math.max(f1y, fromFixed(p1.y));
+    }
 
     const midX = (f0x + f1x) * 0.5;
     const targetX = Math.max(0, Math.min(this.maxCameraX, midX - VIEWPORT_WIDTH * 0.5));

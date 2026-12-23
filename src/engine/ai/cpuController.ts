@@ -21,8 +21,11 @@ export function computeCpuInput(state: GameState, player: PlayerIndex): FrameInp
     (((state.frame * 2654435761) ^ (me.x >> 4) ^ (opp.x >> 3) ^ (me.y >> 3) ^ (player * 97)) >>> 0) %
     100;
 
-  // 1. Defensive reaction (and occasional Perfect Guard!) when opponent attacks nearby on same tier.
+  // 1. Defensive reaction (and occasional Perfect Guard or Aglaea Weave Swap!) when opponent attacks nearby.
   if (opp.action === 'attack' && dist < toFixed(115) && fpAbs(dy) < toFixed(48) && me.grounded) {
+    if (me.puppet?.active && roll < 22 && state.frame % 6 === 0) {
+      return InputBits.HEAVY; // Tap Weave Swap dodge!
+    }
     if (roll < 58) {
       return awayBit | InputBits.GUARD;
     }

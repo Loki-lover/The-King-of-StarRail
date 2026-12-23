@@ -28,12 +28,13 @@ export interface SerializedManifest {
   clips: Record<string, SerializedClip>;
 }
 
-const ALLOWED_FIGHTERS = new Set(['firefly', 'danheng']);
+const ALLOWED_FIGHTERS = new Set(['firefly', 'danheng', 'aglaea']);
 const ALLOWED_SHEETS = new Set([
   'default',
   's03', 's04', 's05', 's06', 's07', 's08',
   'v2_01', 'v2_02', 'v2_03', 'v2_04', 'v2_05', 'v2_06', 'v2_07', 'v2_08',
   'dh_01', 'dh_02', 'dh_03', 'dh_04', 'dh_05', 'dh_06', 'dh_07',
+  'ag_01', 'ag_02', 'ag_03', 'ag_04', 'ag_05', 'ag_06', 'ag_07', 'ag_08',
 ]);
 
 function isIntInRange(val: unknown, min: number, max: number): val is number {
@@ -80,9 +81,9 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
     byId.set(m.fighterId, m);
   }
 
-  const orderedIds = ['firefly', 'danheng'].filter((id) => byId.has(id));
-  if (orderedIds.length !== 2) {
-    throw new Error('Expected both firefly and danheng manifests');
+  const orderedIds = ['firefly', 'danheng', 'aglaea'].filter((id) => byId.has(id));
+  if (orderedIds.length < 2) {
+    throw new Error('Expected fighter manifests');
   }
 
   const formatCellCall = (f: SerializedFrame): string => {
@@ -155,6 +156,18 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
     '丹恒 (Dan Heng) — Pure 12 FPS Animation Standard (1 keyframe = 5 logic ticks @ 60 Hz).',
     byId.get('danheng')!,
   );
+  const aglaeaManifest = byId.get('aglaea');
+  const aglaeaBlock = aglaeaManifest
+    ? '\n\n' +
+      formatManifestConst(
+        'AGLAEA_SPRITE_MANIFEST',
+        '阿格莱雅 (Aglaea) & 衣匠 (Garmentmaker) — Pure 12 FPS Animation Standard (1 keyframe = 5 logic ticks @ 60 Hz).',
+        aglaeaManifest,
+      )
+    : '';
+  const allExports = aglaeaManifest
+    ? `  FIREFLY_SPRITE_MANIFEST,\n  DANHENG_SPRITE_MANIFEST,\n  AGLAEA_SPRITE_MANIFEST,`
+    : `  FIREFLY_SPRITE_MANIFEST,\n  DANHENG_SPRITE_MANIFEST,`;
 
   return `import { TICKS_PER_ANIM_FRAME } from '@engine/core/constants';
 import type { CharacterSpriteManifest, SpriteFrameRect } from './spriteRegistry';
@@ -185,11 +198,10 @@ function cell(
 
 ${fireflyBlock}
 
-${danhengBlock}
+${danhengBlock}${aglaeaBlock}
 
 export const ALL_SPRITE_MANIFESTS: readonly CharacterSpriteManifest[] = [
-  FIREFLY_SPRITE_MANIFEST,
-  DANHENG_SPRITE_MANIFEST,
+${allExports}
 ];
 `;
 }

@@ -758,7 +758,394 @@ export const DANHENG_SPRITE_MANIFEST: CharacterSpriteManifest = {
   },
 };
 
+export const AGLAEA_SPRITE_MANIFEST: CharacterSpriteManifest = {
+  fighterId: 'aglaea',
+  sheets: {
+    ag_01: './assets/sprites/aglaea/v2_01_move.png',
+    ag_02: './assets/sprites/aglaea/v2_02_jump_dash.png',
+    ag_03: './assets/sprites/aglaea/v2_03_light_combo.png',
+    ag_04: './assets/sprites/aglaea/v2_04_thrust_air.png',
+    ag_05: './assets/sprites/aglaea/v2_05_puppet_death.png',
+    ag_06: './assets/sprites/aglaea/v2_06_skill_ult.png',
+    ag_07: './assets/sprites/aglaea/v2_07_puppet_a.png',
+    ag_08: './assets/sprites/aglaea/v2_08_puppet_b.png',
+  },
+  portraitUrl: './assets/portraits/aglaea.png',
+  scale: 1,
+  hasNativeKnockdown: true,
+  clips: {
+    idle: {
+      frames: [
+        cell(0, 0, 'ag_01', 2),
+        cell(1, 0, 'ag_01', 2),
+        cell(2, 0, 'ag_01', 2),
+        cell(3, 0, 'ag_01', 2),
+        cell(0, 1, 'ag_01', 2),
+        cell(1, 1, 'ag_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    walk_f: {
+      frames: [
+        cell(0, 2, 'ag_01'),
+        cell(1, 2, 'ag_01'),
+        cell(2, 2, 'ag_01'),
+        cell(3, 2, 'ag_01'),
+        cell(0, 3, 'ag_01'),
+        cell(1, 3, 'ag_01'),
+        cell(2, 3, 'ag_01'),
+        cell(3, 3, 'ag_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    walk_b: {
+      frames: [
+        cell(3, 3, 'ag_01'),
+        cell(2, 3, 'ag_01'),
+        cell(1, 3, 'ag_01'),
+        cell(0, 3, 'ag_01'),
+        cell(3, 2, 'ag_01'),
+        cell(2, 2, 'ag_01'),
+        cell(1, 2, 'ag_01'),
+        cell(0, 2, 'ag_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    turn: {
+      frames: [
+        cell(2, 1, 'ag_01'),
+        cell(3, 1, 'ag_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    jump_squat: {
+      frames: [
+        cell(0, 0, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    jump_up: {
+      frames: [
+        cell(1, 0, 'ag_02'),
+        cell(2, 0, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    jump_apex: {
+      frames: [
+        cell(3, 0, 'ag_02'),
+        cell(0, 1, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    jump_fall: {
+      frames: [
+        cell(1, 1, 'ag_02'),
+        cell(2, 1, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    landing: {
+      frames: [
+        cell(3, 1, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    airborne: {
+      frames: [
+        cell(1, 0, 'ag_02'),
+        cell(3, 0, 'ag_02'),
+        cell(1, 1, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    dash_f: {
+      frames: [
+        cell(0, 2, 'ag_02'),
+        cell(1, 2, 'ag_02'),
+        cell(2, 2, 'ag_02'),
+        cell(3, 2, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    dash_b: {
+      frames: [
+        cell(3, 2, 'ag_02'),
+        cell(0, 2, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    air_dash: {
+      frames: [
+        cell(3, 3, 'ag_04'),
+        cell(2, 1, 'ag_06'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    crouch: {
+      frames: [
+        cell(3, 1, 'ag_03'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    guard: {
+      frames: [
+        cell(3, 3, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    blockstun: {
+      frames: [
+        cell(1, 3, 'ag_02'),
+        cell(2, 3, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    parry: {
+      frames: [
+        cell(0, 3, 'ag_02'),
+        cell(1, 3, 'ag_02'),
+        cell(2, 3, 'ag_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    hitstun: {
+      frames: [
+        cell(1, 1, 'ag_03'),
+        cell(2, 1, 'ag_03'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    weakness_broken: {
+      frames: [
+        cell(1, 3, 'ag_04', 2),
+        cell(2, 3, 'ag_04', 2),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    knockdown: {
+      frames: [
+        cell(2, 2, 'ag_05'),
+        cell(3, 2, 'ag_05'),
+        cell(0, 3, 'ag_05'),
+        cell(1, 3, 'ag_05'),
+        cell(2, 3, 'ag_05'),
+        cell(3, 3, 'ag_05'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    wakeup: {
+      frames: [
+        cell(2, 1, 'ag_04'),
+        cell(3, 1, 'ag_04'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    ko: {
+      frames: [
+        cell(2, 2, 'ag_05'),
+        cell(3, 2, 'ag_05'),
+        cell(0, 3, 'ag_05'),
+        cell(1, 3, 'ag_05'),
+        cell(2, 3, 'ag_05'),
+        cell(3, 3, 'ag_05', 4),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    victory: {
+      frames: [
+        cell(1, 3, 'ag_03', 2),
+        cell(2, 3, 'ag_03', 2),
+        cell(3, 3, 'ag_03', 3),
+        cell(2, 3, 'ag_03', 2),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    light_1: {
+      frames: [
+        cell(0, 0, 'ag_03'),
+        cell(1, 0, 'ag_03'),
+        cell(2, 0, 'ag_03'),
+        cell(3, 0, 'ag_03'),
+        cell(0, 1, 'ag_03'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    light_2: {
+      frames: [
+        cell(0, 2, 'ag_03'),
+        cell(1, 2, 'ag_03'),
+        cell(2, 2, 'ag_03'),
+        cell(3, 2, 'ag_03'),
+        cell(0, 3, 'ag_03'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    light_3: {
+      frames: [
+        cell(0, 0, 'ag_04'),
+        cell(1, 0, 'ag_04'),
+        cell(2, 0, 'ag_04'),
+        cell(3, 0, 'ag_04'),
+        cell(0, 1, 'ag_04'),
+        cell(1, 1, 'ag_04'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    air_attack: {
+      frames: [
+        cell(0, 2, 'ag_04'),
+        cell(1, 2, 'ag_04'),
+        cell(2, 2, 'ag_04'),
+        cell(3, 2, 'ag_04'),
+        cell(0, 3, 'ag_04'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    puppet_hold: {
+      frames: [
+        cell(0, 0, 'ag_05'),
+        cell(1, 0, 'ag_05'),
+        cell(2, 0, 'ag_05'),
+        cell(3, 0, 'ag_05'),
+        cell(0, 1, 'ag_05'),
+        cell(1, 1, 'ag_05'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    heavy: {
+      frames: [
+        cell(2, 1, 'ag_05'),
+        cell(3, 1, 'ag_05'),
+        cell(0, 2, 'ag_05'),
+        cell(1, 2, 'ag_05'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    skill: {
+      frames: [
+        cell(0, 0, 'ag_06'),
+        cell(1, 0, 'ag_06'),
+        cell(2, 0, 'ag_06'),
+        cell(3, 0, 'ag_06'),
+        cell(0, 1, 'ag_06'),
+        cell(1, 1, 'ag_06'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    ultimate: {
+      frames: [
+        cell(3, 1, 'ag_06'),
+        cell(0, 2, 'ag_06'),
+        cell(1, 2, 'ag_06'),
+        cell(2, 2, 'ag_06'),
+        cell(3, 2, 'ag_06'),
+        cell(0, 3, 'ag_06'),
+        cell(1, 3, 'ag_06'),
+        cell(2, 3, 'ag_06'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    puppet_summon: {
+      frames: [
+        cell(0, 0, 'ag_07'),
+        cell(1, 0, 'ag_07'),
+        cell(2, 0, 'ag_07'),
+        cell(3, 0, 'ag_07'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    puppet_idle: {
+      frames: [
+        cell(0, 1, 'ag_07'),
+        cell(1, 1, 'ag_07'),
+        cell(2, 1, 'ag_07'),
+        cell(3, 1, 'ag_07'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    puppet_glide: {
+      frames: [
+        cell(0, 2, 'ag_07'),
+        cell(1, 2, 'ag_07'),
+        cell(2, 2, 'ag_07'),
+        cell(3, 2, 'ag_07'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    puppet_scissor: {
+      frames: [
+        cell(0, 0, 'ag_08'),
+        cell(1, 0, 'ag_08'),
+        cell(2, 0, 'ag_08'),
+        cell(3, 0, 'ag_08'),
+        cell(0, 1, 'ag_08'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    puppet_coop: {
+      frames: [
+        cell(1, 1, 'ag_08'),
+        cell(2, 1, 'ag_08'),
+        cell(3, 1, 'ag_08'),
+        cell(0, 2, 'ag_08'),
+        cell(1, 2, 'ag_08'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    puppet_ult: {
+      frames: [
+        cell(2, 2, 'ag_08'),
+        cell(3, 2, 'ag_08'),
+        cell(0, 3, 'ag_08'),
+        cell(1, 3, 'ag_08'),
+        cell(2, 3, 'ag_08'),
+        cell(3, 3, 'ag_08'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+  },
+};
+
 export const ALL_SPRITE_MANIFESTS: readonly CharacterSpriteManifest[] = [
   FIREFLY_SPRITE_MANIFEST,
   DANHENG_SPRITE_MANIFEST,
+  AGLAEA_SPRITE_MANIFEST,
 ];

@@ -3,6 +3,7 @@ import { stepSimulation } from '../src/engine/core/simulation';
 import { createInitialGameState } from '../src/engine/core/stateFactory';
 import { toFixed } from '../src/engine/math/fixed';
 import { InputBits } from '../src/engine/types/input';
+import { AGLAEA_DEF } from '../src/game/data/aglaea';
 import { DANHENG_DEF } from '../src/game/data/danheng';
 import { FIREFLY_DEF } from '../src/game/data/firefly';
 import { FIGHTER_ROSTER } from '../src/game/data/roster';
@@ -186,5 +187,66 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     expect(koTriggered).toBe(true);
     expect(state.phase).toBe('round_over');
     expect(state.fighters[0].roundsWon).toBe(1);
+  });
+
+  it('supports Aglaea Puppet Master mechanics: Skill Summon, Hold-Heavy Channel + Scissor, Tap-Heavy Swap, and Supreme Stance Co-op', () => {
+    const state = createInitialGameState(AGLAEA_DEF, DANHENG_DEF, { skipIntro: true });
+    state.fighters[0].x = toFixed(300);
+    state.fighters[1].x = toFixed(430);
+    state.fighters[0].sp = 3;
+
+    // 1. Skill summons Garmentmaker on empty field!
+    stepSimulation(state, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 32; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(state.fighters[0].puppet?.active).toBe(true);
+    expect(state.fighters[0].action).toBe('idle');
+
+    // 2. Hold HEAVY >= 10 ticks -> stationary Puppet Channeling (`puppet_hold`), steer puppet right & trigger Scissor!
+    const startAglaeaX = state.fighters[0].x;
+    const startPuppetX = state.fighters[0].puppet!.x;
+    for (let i = 0; i < 12; i++) {
+      stepSimulation(state, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(state.fighters[0].action).toBe('puppet_hold');
+    for (let i = 0; i < 8; i++) {
+      stepSimulation(state, [InputBits.HEAVY | InputBits.RIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(state.fighters[0].x).toBe(startAglaeaX); // Aglaea stays planted!
+    expect(state.fighters[0].puppet!.x).toBeGreaterThan(startPuppetX); // Garmentmaker glided right!
+
+    // Press LIGHT while holding HEAVY -> Garmentmaker executes Scissor Attack!
+    stepSimulation(state, [InputBits.HEAVY | InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].puppet!.action).toBe('scissor');
+
+    // Release HEAVY -> control immediately returns to Aglaea!
+    for (let i = 0; i < 28; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(state.fighters[0].action).toBe('idle');
+
+    // 3. Tap HEAVY (< 10 ticks) -> Weave Swap exchanges positions, grants invincibility, & fires golden thread beam!
+    state.fighters[0].x = toFixed(260);
+    state.fighters[1].x = toFixed(340);
+    state.fighters[0].puppet!.x = toFixed(420);
+    const hpBeforeSwap = state.fighters[1].hp;
+    stepSimulation(state, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+    stepSimulation(state, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+    stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('heavy');
+    expect(state.fighters[0].invincibleFrames).toBeGreaterThan(0);
+    expect(state.fighters[0].x).toBeGreaterThan(toFixed(410)); // Swapped behind opponent!
+    expect(state.fighters[0].puppet!.swapBeamFrames).toBeGreaterThan(0);
+    expect(state.fighters[1].hp).toBeLessThan(hpBeforeSwap); // Lightning thread pierced opponent!
+
+    // 4. Ultimate activates Supreme Stance (600f) + Garmentmaker Ult X-Slash!
+    for (let i = 0; i < 30; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    state.fighters[0].energy = 100;
+    stepSimulation(state, [InputBits.ULTIMATE, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].enhancedFrames).toBe(600);
+    expect(state.fighters[0].puppet!.action).toBe('ult');
   });
 });

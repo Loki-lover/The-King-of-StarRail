@@ -1,5 +1,11 @@
 import type { FighterDef } from '../types/fighter';
-import type { FighterState, GameState, PlayerIndex, ProjectileState } from '../types/state';
+import type {
+  FighterState,
+  GameState,
+  PlayerIndex,
+  ProjectileState,
+  PuppetState,
+} from '../types/state';
 import {
   INPUT_HISTORY_LENGTH,
   MAX_AIR_DASHES,
@@ -20,6 +26,26 @@ export interface CreateMatchOptions {
   skipIntro?: boolean;
 }
 
+function createInitialPuppet(spawnX: number, facing: 1 | -1): PuppetState {
+  return {
+    active: false,
+    x: spawnX,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    facing,
+    action: 'idle',
+    actionFrame: 0,
+    hasHitCurrentAction: false,
+    pendingCoopDelay: 0,
+    swapBeamFrames: 0,
+    swapFromX: 0,
+    swapFromY: 0,
+    swapToX: 0,
+    swapToY: 0,
+  };
+}
+
 export function createFighterState(
   playerIndex: PlayerIndex,
   def: FighterDef,
@@ -27,14 +53,16 @@ export function createFighterState(
   carryEnergy = 0,
 ): FighterState {
   const inputHistory = new Array<number>(INPUT_HISTORY_LENGTH).fill(0);
+  const spawnX = playerIndex === 0 ? P1_SPAWN_X : P2_SPAWN_X;
+  const facing: 1 | -1 = playerIndex === 0 ? 1 : -1;
   return {
     playerIndex,
     fighterId: def.id,
-    x: playerIndex === 0 ? P1_SPAWN_X : P2_SPAWN_X,
+    x: spawnX,
     y: 0,
     vx: 0,
     vy: 0,
-    facing: playerIndex === 0 ? 1 : -1,
+    facing,
     grounded: true,
     standingPlatformId: null,
     dropThroughFrames: 0,
@@ -66,6 +94,8 @@ export function createFighterState(
     bufferedMoveTimer: 0,
     roundsWon,
     lastFrameAdvantage: 0,
+    heavyHoldFrames: 0,
+    puppet: def.hasPuppet ? createInitialPuppet(spawnX, facing) : null,
   };
 }
 
@@ -124,6 +154,27 @@ export function resetRoundState(
   ];
 }
 
+function clonePuppet(p: PuppetState | null): PuppetState | null {
+  if (!p) return null;
+  return {
+    active: p.active,
+    x: p.x,
+    y: p.y,
+    vx: p.vx,
+    vy: p.vy,
+    facing: p.facing,
+    action: p.action,
+    actionFrame: p.actionFrame,
+    hasHitCurrentAction: p.hasHitCurrentAction,
+    pendingCoopDelay: p.pendingCoopDelay,
+    swapBeamFrames: p.swapBeamFrames,
+    swapFromX: p.swapFromX,
+    swapFromY: p.swapFromY,
+    swapToX: p.swapToX,
+    swapToY: p.swapToY,
+  };
+}
+
 function cloneFighter(f: FighterState): FighterState {
   return {
     playerIndex: f.playerIndex,
@@ -164,6 +215,8 @@ function cloneFighter(f: FighterState): FighterState {
     bufferedMoveTimer: f.bufferedMoveTimer,
     roundsWon: f.roundsWon,
     lastFrameAdvantage: f.lastFrameAdvantage,
+    heavyHoldFrames: f.heavyHoldFrames,
+    puppet: clonePuppet(f.puppet),
   };
 }
 
@@ -293,6 +346,20 @@ export function hashGameState(state: GameState): number {
     h = fnvMixInt(h, f.roundsWon);
     h = fnvMixStr(h, f.bufferedMove ?? '');
     h = fnvMixInt(h, f.bufferedMoveTimer);
+    h = fnvMixInt(h, f.heavyHoldFrames);
+    if (f.puppet) {
+      h = fnvMixInt(h, f.puppet.active ? 1 : 0);
+      h = fnvMixInt(h, f.puppet.x);
+      h = fnvMixInt(h, f.puppet.y);
+      h = fnvMixInt(h, f.puppet.vx);
+      h = fnvMixInt(h, f.puppet.vy);
+      h = fnvMixInt(h, f.puppet.facing);
+      h = fnvMixStr(h, f.puppet.action);
+      h = fnvMixInt(h, f.puppet.actionFrame);
+      h = fnvMixInt(h, f.puppet.hasHitCurrentAction ? 1 : 0);
+      h = fnvMixInt(h, f.puppet.pendingCoopDelay);
+      h = fnvMixInt(h, f.puppet.swapBeamFrames);
+    }
     for (let i = 0; i < f.inputHistory.length; i++) {
       h = fnvMixInt(h, f.inputHistory[i] ?? 0);
     }

@@ -6,6 +6,28 @@ export type PlayerIndex = 0 | 1;
 
 export type MatchPhase = 'intro' | 'fighting' | 'round_over' | 'match_over';
 
+export type PuppetActionId = 'summon' | 'idle' | 'glide' | 'scissor' | 'coop' | 'ult';
+
+export interface PuppetState {
+  active: boolean;
+  x: Fixed;
+  y: Fixed;
+  vx: Fixed;
+  vy: Fixed;
+  facing: 1 | -1;
+  action: PuppetActionId;
+  actionFrame: number;
+  hasHitCurrentAction: boolean;
+  /** Delayed synchronized co-op slash countdown (ticks) used during Supreme Stance. */
+  pendingCoopDelay: number;
+  /** Flashing golden swap lightning chord remaining ticks (visual + piercing hit window). */
+  swapBeamFrames: number;
+  swapFromX: Fixed;
+  swapFromY: Fixed;
+  swapToX: Fixed;
+  swapToY: Fixed;
+}
+
 export interface FighterState {
   playerIndex: PlayerIndex;
   fighterId: string;
@@ -57,6 +79,10 @@ export interface FighterState {
 
   roundsWon: number;
   lastFrameAdvantage: number;
+  /** Consecutive grounded frames HEAVY is held for dual-mode Tap Swap vs Hold Puppet Channel. */
+  heavyHoldFrames: number;
+  /** Optional independent Memosprite Puppet entity (Aglaea's Garmentmaker). */
+  puppet: PuppetState | null;
 }
 
 export interface ProjectileState {

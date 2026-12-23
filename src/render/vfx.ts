@@ -290,7 +290,8 @@ export class VfxManager {
   update(state: Readonly<GameState>, floorImageY: number): void {
     for (const f of state.fighters) {
       if (f.enhancedFrames > 0) {
-        // Gentle rising crimson/orange embers around Awakened wings & body
+        const isAglaea = f.fighterId === 'aglaea';
+        // Rising embers (Firefly crimson/orange) OR golden silk lightning motes (Aglaea Supreme Stance)
         if (state.frame % 3 === 0) {
           const fx = fromFixed(f.x) + (Math.random() - 0.5) * 42;
           const fy = floorImageY - fromFixed(f.y) - 10 - Math.random() * 60;
@@ -300,13 +301,23 @@ export class VfxManager {
             vx: (Math.random() - 0.5) * 1.1,
             vy: -1.1 - Math.random() * 1.5,
             size: Math.random() > 0.5 ? 3 : 2,
-            color: Math.random() > 0.4 ? '#ff4d2e' : Math.random() > 0.4 ? '#ff8c24' : '#fde047',
+            color: isAglaea
+              ? Math.random() > 0.4
+                ? '#fde047'
+                : Math.random() > 0.4
+                  ? '#f59e0b'
+                  : '#fef9c3'
+              : Math.random() > 0.4
+                ? '#ff4d2e'
+                : Math.random() > 0.4
+                  ? '#ff8c24'
+                  : '#fde047',
             life: 22,
             maxLife: 22,
             gravity: -0.02,
           });
         }
-        // Blade-tip crimson ember trail during Awakened attacks!
+        // Blade-tip ember/lightning trail during Empowered attacks!
         if (f.action === 'attack' && state.frame % 2 === 0) {
           const tipX = fromFixed(f.x) + f.facing * (18 + Math.random() * 26);
           const tipY = floorImageY - fromFixed(f.y) - 24 - Math.random() * 34;
@@ -316,12 +327,56 @@ export class VfxManager {
             vx: f.facing * (1.2 + Math.random() * 1.8),
             vy: (Math.random() - 0.5) * 1.6,
             size: 2,
-            color: Math.random() > 0.35 ? '#ff3b30' : '#fde047',
+            color: isAglaea
+              ? Math.random() > 0.35
+                ? '#fde047'
+                : '#ffffff'
+              : Math.random() > 0.35
+                ? '#ff3b30'
+                : '#fde047',
             life: 14,
             maxLife: 14,
             gravity: 0.02,
             streak: true,
           });
+        }
+      }
+      // Aglaea Puppet Channeling golden silk fingertip sparks & Swap endpoint bursts!
+      if (f.fighterId === 'aglaea') {
+        if (f.action === 'puppet_hold' && state.frame % 4 === 0) {
+          const hx = fromFixed(f.x) + f.facing * 14 + (Math.random() - 0.5) * 14;
+          const hy = floorImageY - fromFixed(f.y) - 52 + (Math.random() - 0.5) * 12;
+          this.particles.push({
+            x: hx,
+            y: hy,
+            vx: (Math.random() - 0.5) * 0.9,
+            vy: -0.6 - Math.random() * 0.8,
+            size: 2,
+            color: Math.random() > 0.4 ? '#fde047' : '#fef9c3',
+            life: 16,
+            maxLife: 16,
+            gravity: -0.01,
+          });
+        }
+        if (f.puppet && f.puppet.swapBeamFrames === 11) {
+          this.spawnBurst(
+            fromFixed(f.puppet.swapFromX),
+            floorImageY - fromFixed(f.puppet.swapFromY),
+            '#fde047',
+            14,
+            4.2,
+            2,
+            true,
+          );
+          this.spawnBurst(
+            fromFixed(f.puppet.swapToX),
+            floorImageY - fromFixed(f.puppet.swapToY),
+            '#fef9c3',
+            14,
+            4.2,
+            2,
+            true,
+          );
         }
       }
       // Dan Heng Ultimate ink-green wind vortex & drifting crimson maple leaf pixels!

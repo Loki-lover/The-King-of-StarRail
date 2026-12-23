@@ -82,6 +82,13 @@ const CLIP_CATALOG: readonly ClipMeta[] = [
   { key: 'crimson_slash', label: '赤焰刀光层 (Slash VFX)', category: 'attack' },
   { key: 'ult_beam', label: '风压光柱层 (Ult Beam)', category: 'attack' },
   { key: 'wind_blade', label: '翡翠风刃波 (Wind Blade)', category: 'attack' },
+  { key: 'puppet_hold', label: '提线操偶 (Puppet Hold)', category: 'attack' },
+  { key: 'puppet_summon', label: '衣匠·登场 (Summon)', category: 'attack' },
+  { key: 'puppet_idle', label: '衣匠·待机 (Idle)', category: 'attack' },
+  { key: 'puppet_glide', label: '衣匠·滑行 (Glide)', category: 'attack' },
+  { key: 'puppet_scissor', label: '衣匠·丝控剪击 (Scissor)', category: 'attack' },
+  { key: 'puppet_coop', label: '衣匠·协同斩 (Co-op)', category: 'attack' },
+  { key: 'puppet_ult', label: '衣匠·大招合击 (Ult)', category: 'attack' },
 ];
 
 const SHEET_LABELS: Record<string, string> = {
@@ -107,6 +114,14 @@ const SHEET_LABELS: Record<string, string> = {
   dh_05: '05 重击/倒地',
   dh_06: '06 战技疾雨/大招',
   dh_07: '07 风压光柱/风刃VFX',
+  ag_01: '01 移动/待机',
+  ag_02: '02 跳跃/滑步/弹反',
+  ag_03: '03 轻攻1&2/受击',
+  ag_04: '04 轻攻3/空攻',
+  ag_05: '05 操偶/换位/倒地',
+  ag_06: '06 唤灵/终结技',
+  ag_07: '07 衣匠·登场/滑行',
+  ag_08: '08 衣匠·剪击/合击',
 };
 
 const SPEED_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0] as const;
