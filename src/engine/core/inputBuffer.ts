@@ -105,13 +105,13 @@ export function updateInputBuffers(
     fighter.jumpBufferFrames -= 1;
   }
 
-  // Fresh Guard tap window for Perfect Guard parry!
+  // Fresh Guard tap window for Perfect Guard parry (Feiying gets 150ms = 9 ticks Foresight window)!
   const backBit = fighter.facing === 1 ? InputBits.LEFT : InputBits.RIGHT;
   if (
     isJustPressed(fighter, InputBits.GUARD) ||
     (isJustPressed(fighter, backBit) && fighter.grounded)
   ) {
-    fighter.guardJustPressedFrames = PERFECT_GUARD_WINDOW;
+    fighter.guardJustPressedFrames = def.hasIaijutsu ? 9 : PERFECT_GUARD_WINDOW;
   } else if (!frozen && fighter.guardJustPressedFrames > 0) {
     fighter.guardJustPressedFrames -= 1;
   }

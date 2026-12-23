@@ -46,7 +46,7 @@ function bootstrap(): void {
   const syncRendererReset = () => {
     const p1Def = getFighterDef(session.getP1Id());
     const p2Def = getFighterDef(session.getP2Id());
-    renderer.reset(p1Def.maxHp, p2Def.maxHp);
+    renderer.reset(p1Def.maxHp, p2Def.maxHp, getStageDef(session.getStageId()));
   };
   syncRendererReset();
 

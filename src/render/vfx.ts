@@ -261,6 +261,47 @@ export class VfxManager {
           break;
         }
 
+        case 'bounce_pad': {
+          const wx = fromFixed(ev.x);
+          const wy = floorImageY - fromFixed(ev.y);
+          const isBubble = ev.kind === 'dream_bubble';
+          const col1 = isBubble ? '#fde68a' : '#38bdf8';
+          const col2 = isBubble ? '#f0abfc' : '#5eead4';
+          this.spawnBurst(wx, wy, col1, 14, 3.8, 2, false);
+          this.spawnBurst(wx, wy - 6, col2, 10, 4.4, 2, true);
+          this.waves.push({
+            x: wx,
+            y: wy,
+            radius: 6,
+            maxRadius: 36,
+            color: col1,
+            life: 16,
+            maxLife: 16,
+            ellipseRatio: 0.42,
+          });
+          this.waves.push({
+            x: wx,
+            y: wy - 10,
+            radius: 4,
+            maxRadius: 28,
+            color: col2,
+            life: 14,
+            maxLife: 14,
+            ellipseRatio: 0.45,
+          });
+          this.popups.push({
+            x: wx,
+            y: wy - 24,
+            vy: -0.75,
+            text: isBubble ? '梦泡跃升!' : '反重力跃迁!',
+            color: col1,
+            life: 28,
+            maxLife: 28,
+            big: false,
+          });
+          break;
+        }
+
         case 'puppet_break': {
           const wx = fromFixed(ev.x);
           const wy = floorImageY - fromFixed(ev.y);
@@ -286,6 +327,37 @@ export class VfxManager {
             big: true,
           });
           camera.triggerShake(6.5);
+          break;
+        }
+
+        case 'sakura_detonate': {
+          const wx = fromFixed(ev.x);
+          const wy = floorImageY - fromFixed(ev.y);
+          this.spawnBurst(wx, wy, '#f43f5e', ev.doubleDamage ? 28 : 18, ev.doubleDamage ? 6.2 : 4.6, 3, true);
+          this.spawnBurst(wx, wy, '#fda4af', ev.doubleDamage ? 18 : 12, 3.6, 2, false);
+          this.spawnBurst(wx, wy, '#ffffff', 8, 4.0, 2, true);
+          this.waves.push({
+            x: wx,
+            y: wy,
+            radius: 6,
+            maxRadius: ev.doubleDamage ? 76 : 50,
+            color: '#fb7185',
+            life: 16,
+            maxLife: 16,
+          });
+          this.popups.push({
+            x: wx,
+            y: wy - 28,
+            vy: -0.85,
+            text: ev.doubleDamage ? `见切·双倍爆斩! -${ev.damage}` : `绯樱爆斩! -${ev.damage}`,
+            color: ev.doubleDamage ? '#fef08a' : '#fda4af',
+            life: 44,
+            maxLife: 44,
+            big: true,
+          });
+          this.flashColor = ev.doubleDamage ? '#fb7185' : '#fda4af';
+          this.flashAlpha = ev.doubleDamage ? 0.34 : 0.18;
+          camera.triggerShake(ev.doubleDamage ? 8.5 : 5.0);
           break;
         }
 
@@ -406,6 +478,31 @@ export class VfxManager {
             true,
           );
         }
+      }
+      // Feiying drifting crimson-pink sakura petals during Iaijutsu attacks & Ultimate!
+      if (
+        f.fighterId === 'feiying' &&
+        f.action === 'attack' &&
+        (f.currentMove === 'heavy' ||
+          f.currentMove === 'skill' ||
+          f.currentMove === 'parry_counter' ||
+          f.currentMove === 'ultimate') &&
+        state.frame % 2 === 0
+      ) {
+        const fx = fromFixed(f.x) + (Math.random() - 0.5) * 60;
+        const fy = floorImageY - fromFixed(f.y) - 10 - Math.random() * 68;
+        this.particles.push({
+          x: fx,
+          y: fy,
+          vx: -f.facing * (0.8 + Math.random() * 1.6),
+          vy: 0.4 + Math.random() * 1.1,
+          size: Math.random() > 0.4 ? 3 : 2,
+          color: Math.random() > 0.45 ? '#fda4af' : Math.random() > 0.4 ? '#fb7185' : '#e11d48',
+          life: 28,
+          maxLife: 28,
+          gravity: 0.02,
+          streak: false,
+        });
       }
       // Dan Heng Ultimate ink-green wind vortex & drifting crimson maple leaf pixels!
       if (

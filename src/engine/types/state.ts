@@ -91,6 +91,15 @@ export interface FighterState {
   heavyHoldFrames: number;
   /** Optional independent Memosprite Puppet entity (Aglaea's Garmentmaker). */
   puppet: PuppetState | null;
+  /** Active Crimson Sakura Mark placed ON this fighter by Feiying (ticks remaining). */
+  sakuraMarkTimer: number;
+  sakuraMarkOwner: PlayerIndex | -1;
+  /** When true, mark auto-detonates cleanly when sakuraMarkTimer hits 1 (Heavy Iai / Parry Counter / Ult). */
+  sakuraMarkAutoDetonate: boolean;
+  /** Double-damage detonation flag for Foresight Parry Counter & Ultimate. */
+  sakuraMarkDouble: boolean;
+  /** Visual 4f @ 12 FPS (20 ticks) playback countdown after Sakura Mark detonates on this fighter. */
+  sakuraDetonateAnimFrames: number;
 }
 
 export interface ProjectileState {
@@ -134,6 +143,10 @@ export interface GameState {
   superFlashFrames: number;
   superFlashOwner: PlayerIndex | -1;
   superFlashMoveName: string;
+  /** Feiying Foresight Parry 3f cross-star flash VFX & brief high-contrast invert flash (deterministic). */
+  parryFlashFrames: number;
+  parryFlashX: Fixed;
+  parryFlashY: Fixed;
   trainingMode: boolean;
   winner: PlayerIndex | -1;
   nextProjectileId: number;
@@ -232,6 +245,22 @@ export type SimEvent =
       owner: PlayerIndex;
       x: Fixed;
       y: Fixed;
+    }
+  | {
+      type: 'sakura_detonate';
+      attacker: PlayerIndex;
+      defender: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+      damage: number;
+      doubleDamage: boolean;
+    }
+  | {
+      type: 'bounce_pad';
+      player: PlayerIndex;
+      x: Fixed;
+      y: Fixed;
+      kind: 'dream_bubble' | 'grav_pad';
     }
   | {
       type: 'round_start';

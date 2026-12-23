@@ -48,6 +48,7 @@ export type MoveId =
   | 'air_attack'
   | 'skill'
   | 'enhanced_skill'
+  | 'parry_counter'
   | 'ultimate';
 
 /**
@@ -176,7 +177,9 @@ export interface FighterDef {
   enhancedFormName?: string;
   /** Enables independent Memosprite Puppet mechanics (e.g., Aglaea + Garmentmaker). */
   hasPuppet?: boolean;
+  /** Enables Neo-Edo Iaijutsu mechanics: 150ms Foresight Parry Counter, pass-through slashes & Sakura Marks (Feiying). */
+  hasIaijutsu?: boolean;
   palette: FighterPalette;
   moves: Record<'light_1' | 'light_2' | 'heavy' | 'air_attack' | 'skill' | 'ultimate', MoveDef> &
-    Partial<Record<'light_3' | 'enhanced_skill', MoveDef>>;
+    Partial<Record<'light_3' | 'enhanced_skill' | 'parry_counter', MoveDef>>;
 }

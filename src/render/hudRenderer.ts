@@ -1,6 +1,9 @@
 import { ROUNDS_TO_WIN, SIM_FPS, VIEWPORT_HEIGHT, VIEWPORT_WIDTH } from '@engine/core/constants';
+import { fromFixed, toFixed } from '@engine/math/fixed';
 import type { ElementType, FighterDef } from '@engine/types/fighter';
+import { getStageZoneAt, type StageDef } from '@engine/types/stage';
 import type { FighterState, GameState } from '@engine/types/state';
+import type { FightingCamera } from './camera';
 import type { SpriteRegistry } from './spriteRegistry';
 
 const UI_FONT = '"Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
@@ -34,6 +37,8 @@ export class HudRenderer {
     ctx: CanvasRenderingContext2D,
     state: Readonly<GameState>,
     defs: readonly [FighterDef, FighterDef],
+    stage: StageDef,
+    camera: FightingCamera,
     sprites: SpriteRegistry,
   ): void {
     const f0 = state.fighters[0];
@@ -56,6 +61,7 @@ export class HudRenderer {
     this.drawCenterTimer(ctx, state);
     this.drawBottomDeck(ctx, f0, defs[0], true, state.frame);
     this.drawBottomDeck(ctx, f1, defs[1], false, state.frame);
+    this.drawStageMinimap(ctx, state, stage, camera);
 
     if (f1.comboCount >= 2) {
       this.drawComboCallout(ctx, 18, 108, f1.comboCount, f1.comboDamage, defs[0].palette.uiColor, 'left');
@@ -401,6 +407,127 @@ export class HudRenderer {
     ctx.fillRect(mobX, mobY, 17, 3);
     ctx.fillStyle = f.airDashesRemaining > 0 ? '#4ef2c8' : '#334155';
     ctx.fillRect(mobX + 21, mobY, 17, 3);
+
+    ctx.restore();
+  }
+
+  /**
+   * Compact tactical terrain radar centered neatly between P1 & P2 SP decks:
+   * visualizes the full 3× panoramic ground contour, architectural platforms, bounce pads,
+   * live camera window, fighter positions, Garmentmaker, and active zone name!
+   */
+  private drawStageMinimap(
+    ctx: CanvasRenderingContext2D,
+    state: Readonly<GameState>,
+    stage: StageDef,
+    camera: FightingCamera,
+  ): void {
+    const mapW = 186;
+    const mapH = 26;
+    const mapX = Math.round((VIEWPORT_WIDTH - mapW) * 0.5);
+    const mapY = VIEWPORT_HEIGHT - 34;
+    const worldW = Math.max(1, fromFixed(stage.width));
+    const maxAlt = 290;
+
+    const toMx = (wx: number) => mapX + 4 + ((wx / worldW) * (mapW - 8));
+    const toMy = (wy: number) => mapY + mapH - 4 - ((wy / maxAlt) * (mapH - 8));
+
+    ctx.save();
+    // Active zone label pill directly above minimap
+    const midFixedX = toFixed((fromFixed(state.fighters[0].x) + fromFixed(state.fighters[1].x)) * 0.5);
+    const activeZone = getStageZoneAt(stage, midFixedX);
+    if (activeZone) {
+      ctx.font = `700 7.5px ${UI_FONT}`;
+      ctx.textAlign = 'center';
+      drawCrispText(ctx, activeZone.name, VIEWPORT_WIDTH * 0.5, mapY - 3, '#cbd5e1');
+    }
+
+    // Chamfered translucent radar panel
+    drawChamferRect(ctx, mapX, mapY, mapW, mapH, 5);
+    ctx.fillStyle = 'rgba(7, 13, 26, 0.84)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230, 194, 122, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Subtle 3-zone vertical divider ticks
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.fillRect(toMx(worldW / 3), mapY + 3, 1, mapH - 6);
+    ctx.fillRect(toMx((worldW * 2) / 3), mapY + 3, 1, mapH - 6);
+
+    // Live camera viewport frame window
+    const [visL, visR] = camera.getVisibleWorldXRange();
+    const camBx1 = Math.max(mapX + 3, toMx(visL));
+    const camBx2 = Math.min(mapX + mapW - 3, toMx(visR));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(camBx1, mapY + 2, Math.max(4, camBx2 - camBx1), mapH - 4);
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.48)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(camBx1, mapY + 2.5, Math.max(4, camBx2 - camBx1), mapH - 5);
+
+    // Ground terrain contour silhouette
+    if (stage.groundProfile.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(toMx(fromFixed(stage.groundProfile[0]!.x)), mapY + mapH - 2);
+      for (const pt of stage.groundProfile) {
+        ctx.lineTo(toMx(fromFixed(pt.x)), toMy(fromFixed(pt.y)));
+      }
+      ctx.lineTo(toMx(worldW), mapY + mapH - 2);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.fill();
+      ctx.strokeStyle = stage.accentColor;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Mini architectural platforms
+    ctx.fillStyle = stage.secondaryColor;
+    for (const p of stage.platforms) {
+      const px = toMx(fromFixed(p.x));
+      const pw = Math.max(3, (fromFixed(p.width) / worldW) * (mapW - 8));
+      const py = toMy(fromFixed(p.y));
+      ctx.fillRect(px, py, pw, 1.5);
+    }
+
+    // Mini bounce pad markers
+    for (const pad of stage.bouncePads) {
+      ctx.fillStyle = pad.kind === 'dream_bubble' ? '#f0abfc' : '#38bdf8';
+      ctx.fillRect(toMx(fromFixed(pad.x)) - 1.5, toMy(fromFixed(pad.y)) - 2, 3, 2.5);
+    }
+
+    // Active puppet marker (gold diamond)
+    for (const f of state.fighters) {
+      if (f.puppet?.active) {
+        const px = toMx(fromFixed(f.puppet.x));
+        const py = toMy(fromFixed(f.puppet.y) + 20);
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.moveTo(px, py - 2.5);
+        ctx.lineTo(px + 2.5, py);
+        ctx.lineTo(px, py + 2.5);
+        ctx.lineTo(px - 2.5, py);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Fighter P1 (cyan) & P2 (crimson) live radar pips
+    const markers: [FighterState, string][] = [
+      [state.fighters[0], '#38bdf8'],
+      [state.fighters[1], '#fb7185'],
+    ];
+    for (const [f, color] of markers) {
+      const fx = toMx(fromFixed(f.x));
+      const fy = toMy(fromFixed(f.y) + 24);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
 
     ctx.restore();
   }

@@ -61,6 +61,15 @@ export class SynthAudio {
         case 'jump':
           this.playTone(ev.doubleJump ? 390 : 260, ev.doubleJump ? 720 : 480, 0.09, 'triangle', 0.06);
           break;
+        case 'bounce_pad':
+          if (ev.kind === 'dream_bubble') {
+            this.playTone(420, 1180, 0.16, 'sine', 0.09);
+            this.playTone(760, 1480, 0.12, 'triangle', 0.06, 0.04);
+          } else {
+            this.playTone(260, 1280, 0.18, 'sawtooth', 0.075);
+            this.playTone(540, 1520, 0.14, 'sine', 0.08, 0.03);
+          }
+          break;
         case 'ko':
           this.playKo();
           break;

@@ -10,7 +10,7 @@ import {
 import { nextUint32 } from '../math/prng';
 import type { ElementType, FighterDef, MoveDef, MoveId } from '../types/fighter';
 import { type FrameInput, hasInput, InputBits, sanitizeInput } from '../types/input';
-import type { PlatformDef, StageDef } from '../types/stage';
+import { getStageGroundY, type PlatformDef, type StageDef } from '../types/stage';
 import type { FighterState, GameState, PlayerIndex, ProjectileState, SimEvent } from '../types/state';
 import {
   getActiveHitboxes,
@@ -87,6 +87,7 @@ interface PendingHit {
   attackerRemainingFrames: number;
   heavy: boolean;
   element: ElementType;
+  sourceMoveId?: MoveId;
   sourceProjectileId?: number;
 }
 
@@ -99,9 +100,9 @@ const PUPPET_MAX_HP = 500;
 const PUPPET_SUMMON_SP_COST = 3; // Summoning Garmentmaker costs 3 SP
 const PUPPET_COMMAND_SP_COST = 1; // Commanding active Garmentmaker to attack costs 1 SP
 const PUPPET_HOLD_THRESHOLD_TICKS = 10; // >= 10 ticks hold -> Puppet Channeling; release < 10 -> Tap Swap!
-const PUPPET_MAX_RADIUS = toFixed(270); // Half-screen max puppet operating radius from Aglaea
+const PUPPET_MAX_RADIUS = toFixed(320); // Generous operating radius across the 3x panoramic stage
 const PUPPET_MIN_Y = toFixed(14);
-const PUPPET_MAX_Y = toFixed(176);
+const PUPPET_MAX_Y = toFixed(220);
 const PUPPET_GLIDE_SPEED = toFixed(5.4);
 const PUPPET_COOP_DASH_SPEED = toFixed(6.8);
 const PUPPET_SUMMON_FRAMES = animFrames(4); // 20 ticks
@@ -178,6 +179,8 @@ function triggerPuppetSwap(
   fighter: FighterState,
   opponent: FighterState,
   def: FighterDef,
+  defs: readonly [FighterDef, FighterDef],
+  stage: StageDef | undefined,
   events: SimEvent[],
 ): void {
   const puppet = fighter.puppet;
@@ -195,10 +198,11 @@ function triggerPuppetSwap(
   puppet.swapToY = oldPy + toFixed(42);
   puppet.swapBeamFrames = 12;
 
-  // Swap positions cleanly!
+  // Swap positions cleanly (respecting stepped ground terraces!)
   fighter.x = fpClamp(oldPx, STAGE_MIN_X, STAGE_MAX_X);
-  if (oldPy <= toFixed(28)) {
-    fighter.y = 0;
+  const swapGroundY = getStageGroundY(stage, fighter.x);
+  if (oldPy <= swapGroundY + toFixed(28)) {
+    fighter.y = swapGroundY;
     fighter.grounded = true;
     fighter.standingPlatformId = null;
     fighter.vy = 0;
@@ -213,7 +217,8 @@ function triggerPuppetSwap(
   fighter.invincibleFrames = Math.max(fighter.invincibleFrames, 14); // ~0.23s swap invincibility!
 
   puppet.x = fpClamp(oldFx, STAGE_MIN_X, STAGE_MAX_X);
-  puppet.y = Math.max(PUPPET_MIN_Y, oldFy + toFixed(16));
+  const puppetGroundY = getStageGroundY(stage, puppet.x);
+  puppet.y = Math.max(puppetGroundY + PUPPET_MIN_Y, oldFy + toFixed(16));
   puppet.vx = 0;
   puppet.vy = 0;
   puppet.facing = (opponent.x >= puppet.x ? 1 : -1) as 1 | -1;
@@ -262,6 +267,7 @@ function triggerPuppetSwap(
             element: def.element,
           },
         ],
+        defs,
         events,
       );
     }
@@ -272,6 +278,7 @@ function stepPuppet(
   fighter: FighterState,
   opponent: FighterState,
   def: FighterDef,
+  stage: StageDef | undefined,
 ): void {
   const puppet = fighter.puppet;
   if (!puppet) return;
@@ -386,7 +393,8 @@ function stepPuppet(
   } else {
     puppet.x = fpClamp(puppet.x, STAGE_MIN_X, STAGE_MAX_X);
   }
-  puppet.y = fpClamp(puppet.y, PUPPET_MIN_Y, PUPPET_MAX_Y);
+  const pGroundY = getStageGroundY(stage, puppet.x);
+  puppet.y = fpClamp(puppet.y, pGroundY + PUPPET_MIN_Y, pGroundY + PUPPET_MAX_Y);
   void def;
 }
 
@@ -396,13 +404,6 @@ function getDef(roster: Record<string, FighterDef>, id: string): FighterDef {
     throw new Error(`Fighter definition not found for id: ${id}`);
   }
   return def;
-}
-
-function getStagePlatforms(
-  stageId: string,
-  stages?: Record<string, StageDef>,
-): readonly PlatformDef[] {
-  return stages?.[stageId]?.platforms ?? EMPTY_PLATFORMS;
 }
 
 function canExecuteMove(fighter: FighterState, move: MoveDef): boolean {
@@ -599,6 +600,8 @@ function stepFighterBehavior(
   fighter: FighterState,
   opponent: FighterState,
   def: FighterDef,
+  defs: readonly [FighterDef, FighterDef],
+  stage: StageDef | undefined,
   events: SimEvent[],
 ): void {
   const input = getLatestInput(fighter);
@@ -792,6 +795,21 @@ function stepFighterBehavior(
           fighter.puppet.actionFrame = 0;
           fighter.puppet.hasHitCurrentAction = false;
         }
+      }
+
+      // Feiying Skill ("绯樱瞬步") 2nd-press reversing slash detonates active 「绯樱印记」!
+      if (
+        def.hasIaijutsu &&
+        move.id === 'skill' &&
+        fighter.actionFrame >= 14 &&
+        fighter.actionFrame <= 32 &&
+        isJustPressed(fighter, InputBits.SKILL) &&
+        opponent.sakuraMarkTimer > 0 &&
+        opponent.sakuraMarkOwner === fighter.playerIndex
+      ) {
+        fighter.facing = (opponent.x >= fighter.x ? 1 : -1) as 1 | -1;
+        fighter.vx = fighter.facing * toFixed(5.2);
+        detonateSakuraMark(state, fighter, opponent, events);
       }
 
       if (move.projectile && fighter.actionFrame === move.projectile.spawnFrame) {
@@ -1135,7 +1153,7 @@ function stepFighterBehavior(
           const wasTap = fighter.heavyHoldFrames < PUPPET_HOLD_THRESHOLD_TICKS;
           fighter.heavyHoldFrames = 0;
           if (wasTap && fighter.puppet.active) {
-            triggerPuppetSwap(state, fighter, opponent, def, events);
+            triggerPuppetSwap(state, fighter, opponent, def, defs, stage, events);
             return;
           }
         }
@@ -1298,9 +1316,11 @@ function onFighterLand(
 function stepFighterPhysics(
   fighter: FighterState,
   def: FighterDef,
-  platforms: readonly PlatformDef[],
+  stage: StageDef | undefined,
   events: SimEvent[],
 ): void {
+  const platforms = stage?.platforms ?? EMPTY_PLATFORMS;
+  const bouncePads = stage?.bouncePads ?? [];
   const prevY = fighter.y;
   const isAirDash =
     !fighter.grounded && (fighter.action === 'dash_f' || fighter.action === 'dash_b');
@@ -1309,7 +1329,33 @@ function stepFighterPhysics(
   fighter.y += fighter.vy;
   fighter.x = fpClamp(fighter.x, STAGE_MIN_X, STAGE_MAX_X);
 
-  // Check if fighter walked/was pushed off an elevated platform edge!
+  const groundY = getStageGroundY(stage, fighter.x);
+
+  // Smooth traversal over stepped terraces, grand stairs & sloped boarding ramps!
+  if (fighter.grounded && fighter.standingPlatformId === null) {
+    if (groundY >= fighter.y) {
+      fighter.y = groundY;
+    } else if (fighter.y - groundY <= toFixed(16)) {
+      // Gently stick to downward stairs/ramps while walking or dashing down.
+      fighter.y = groundY;
+    } else {
+      // Stepped off a sheer ledge -> enter airborne with generous coyote time!
+      fighter.grounded = false;
+      fighter.coyoteFrames = COYOTE_TIME_FRAMES;
+      if (
+        fighter.action === 'idle' ||
+        fighter.action === 'walk_f' ||
+        fighter.action === 'walk_b' ||
+        fighter.action === 'crouch' ||
+        fighter.action === 'guard'
+      ) {
+        fighter.action = 'airborne';
+        fighter.actionFrame = 0;
+      }
+    }
+  }
+
+  // Check if fighter walked/was pushed off an elevated architectural platform edge!
   if (fighter.grounded && fighter.standingPlatformId !== null) {
     const plat = platforms.find((p) => p.id === fighter.standingPlatformId);
     const stillOverPlatform =
@@ -1345,7 +1391,7 @@ function stepFighterPhysics(
       }
     }
 
-    // Check one-way elevated platform landing when descending!
+    // Check one-way elevated architectural platform landing when descending!
     if (fighter.vy <= 0 && fighter.dropThroughFrames === 0 && platforms.length > 0) {
       let landedPlat: PlatformDef | null = null;
       for (const plat of platforms) {
@@ -1366,9 +1412,60 @@ function stepFighterPhysics(
     }
   }
 
-  // Main stage floor landing (y === 0).
-  if (fighter.y <= 0) {
-    onFighterLand(fighter, def, 0, null, events);
+  // Main terrain floor landing (contour-aware: plazas, stairs, ramps!).
+  if (fighter.y <= groundY) {
+    onFighterLand(fighter, def, groundY, null, events);
+  }
+
+  // Interactive Stage Bounce Pads (Penacony Dream Bubbles & Herta Anti-Grav Jump Pads)!
+  // Holding DOWN lets a fighter pass over a bounce pad cleanly without launching.
+  if (
+    bouncePads.length > 0 &&
+    fighter.vy <= toFixed(2) &&
+    !hasInput(getLatestInput(fighter), InputBits.DOWN) &&
+    fighter.action !== 'ko' &&
+    fighter.action !== 'victory' &&
+    fighter.action !== 'hitstun' &&
+    fighter.action !== 'knockdown' &&
+    fighter.action !== 'weakness_broken'
+  ) {
+    for (const pad of bouncePads) {
+      if (
+        fpAbs(fighter.x - pad.x) <= pad.halfWidth &&
+        fighter.y >= pad.y - toFixed(10) &&
+        fighter.y <= pad.y + toFixed(22)
+      ) {
+        fighter.y = pad.y + toFixed(4);
+        fighter.vy = pad.launchVy;
+        fighter.grounded = false;
+        fighter.standingPlatformId = null;
+        fighter.coyoteFrames = 0;
+        fighter.airJumpsRemaining = MAX_AIR_JUMPS;
+        fighter.airDashesRemaining = MAX_AIR_DASHES;
+        if (
+          fighter.action === 'idle' ||
+          fighter.action === 'walk_f' ||
+          fighter.action === 'walk_b' ||
+          fighter.action === 'crouch' ||
+          fighter.action === 'guard' ||
+          fighter.action === 'turn' ||
+          fighter.action === 'dash_f' ||
+          fighter.action === 'dash_b' ||
+          fighter.action === 'jump_squat'
+        ) {
+          fighter.action = 'airborne';
+          fighter.actionFrame = 0;
+        }
+        events.push({
+          type: 'bounce_pad',
+          player: fighter.playerIndex,
+          x: pad.x,
+          y: pad.y + toFixed(16),
+          kind: pad.kind,
+        });
+        break;
+      }
+    }
   }
 
   // Ground friction when grounded and not actively walking/dashing.
@@ -1387,7 +1484,7 @@ function stepFighterPhysics(
   }
 }
 
-function stepProjectiles(state: GameState): void {
+function stepProjectiles(state: GameState, stage: StageDef | undefined): void {
   const remaining: ProjectileState[] = [];
   for (const p of state.projectiles) {
     p.x += p.vx;
@@ -1395,12 +1492,13 @@ function stepProjectiles(state: GameState): void {
     p.lifetime -= 1;
     if (p.hitCooldown > 0) p.hitCooldown -= 1;
 
+    const projGround = getStageGroundY(stage, p.x);
     if (
       p.lifetime > 0 &&
       p.hitsRemaining > 0 &&
       p.x >= STAGE_MIN_X - toFixed(60) &&
       p.x <= STAGE_MAX_X + toFixed(60) &&
-      p.y >= -toFixed(20)
+      p.y >= projGround - toFixed(28)
     ) {
       remaining.push(p);
     }
@@ -1408,9 +1506,103 @@ function stepProjectiles(state: GameState): void {
   state.projectiles = remaining;
 }
 
+function isPassThroughActive(f: FighterState, def: FighterDef): boolean {
+  if (!def.hasIaijutsu || f.action !== 'attack' || !f.currentMove) return false;
+  if (f.currentMove === 'heavy' && f.actionFrame >= 10 && f.actionFrame <= 20) return true;
+  if (f.currentMove === 'skill' && f.actionFrame >= 5 && f.actionFrame <= 15) return true;
+  if (f.currentMove === 'parry_counter' && f.actionFrame >= 5 && f.actionFrame <= 16) return true;
+  if (f.currentMove === 'ultimate' && f.actionFrame >= 10 && f.actionFrame <= 24) return true;
+  return false;
+}
+
+function detonateSakuraMark(
+  state: GameState,
+  attacker: FighterState,
+  defender: FighterState,
+  events: SimEvent[],
+): void {
+  if (defender.sakuraMarkTimer <= 0 || defender.action === 'ko') return;
+  const isDouble = defender.sakuraMarkDouble;
+  defender.sakuraMarkTimer = 0;
+  defender.sakuraMarkOwner = -1;
+  defender.sakuraMarkAutoDetonate = false;
+  defender.sakuraMarkDouble = false;
+  defender.sakuraDetonateAnimFrames = animFrames(4); // Exact 4f @ 12 FPS explosion!
+
+  const dmg = isDouble ? 112 : 64;
+  const tough = isDouble ? 26 : 16;
+  defender.hp = Math.max(0, defender.hp - dmg);
+  defender.comboCount += 1;
+  defender.comboDamage += dmg;
+
+  let brokeNow = false;
+  if (defender.action !== 'weakness_broken' && defender.toughness > 0) {
+    defender.toughness = Math.max(0, defender.toughness - tough);
+    defender.toughnessRegenCooldown = TOUGHNESS_REGEN_DELAY;
+    if (defender.toughness === 0) brokeNow = true;
+  }
+
+  const pushDir: 1 | -1 = defender.x >= attacker.x ? 1 : -1;
+  defender.vx = pushDir * (isDouble ? toFixed(5.8) : toFixed(3.6));
+  if (isDouble) {
+    defender.vy = toFixed(4.8);
+    defender.grounded = false;
+    defender.standingPlatformId = null;
+    if (!brokeNow) {
+      defender.action = 'knockdown';
+      defender.actionFrame = 0;
+      defender.stunFrames = KNOCKDOWN_FRAMES;
+    }
+  } else if (defender.action !== 'weakness_broken') {
+    defender.action = 'hitstun';
+    defender.actionFrame = 0;
+    defender.stunFrames = Math.max(defender.stunFrames, 20);
+  }
+
+  state.hitstopFrames = Math.max(state.hitstopFrames, isDouble ? 8 : 5);
+  events.push({
+    type: 'sakura_detonate',
+    attacker: attacker.playerIndex,
+    defender: defender.playerIndex,
+    x: defender.x,
+    y: defender.y + toFixed(40),
+    damage: dmg,
+    doubleDamage: isDouble,
+  });
+
+  if (brokeNow && defender.hp > 0) {
+    triggerWeaknessBreak(state, attacker, defender, defender.x, defender.y + toFixed(40), 'physical', events);
+  }
+}
+
+function stepSakuraMarks(state: GameState, events: SimEvent[]): void {
+  if (state.parryFlashFrames > 0) {
+    state.parryFlashFrames -= 1;
+  }
+  for (let i = 0; i < 2; i++) {
+    const f = state.fighters[i]!;
+    if (f.sakuraDetonateAnimFrames > 0) {
+      f.sakuraDetonateAnimFrames -= 1;
+    }
+    if (f.sakuraMarkTimer > 0) {
+      f.sakuraMarkTimer -= 1;
+      if (f.sakuraMarkTimer === 0 && f.sakuraMarkAutoDetonate && f.sakuraMarkOwner !== -1) {
+        f.sakuraMarkTimer = 1;
+        const owner = state.fighters[f.sakuraMarkOwner]!;
+        detonateSakuraMark(state, owner, f, events);
+      } else if (f.sakuraMarkTimer === 0) {
+        f.sakuraMarkOwner = -1;
+        f.sakuraMarkAutoDetonate = false;
+        f.sakuraMarkDouble = false;
+      }
+    }
+  }
+}
+
 function applyPendingHits(
   state: GameState,
   pendingHits: PendingHit[],
+  defs: readonly [FighterDef, FighterDef],
   events: SimEvent[],
 ): void {
   let maxHitstop = 0;
@@ -1428,13 +1620,31 @@ function applyPendingHits(
     const pushDir = defender.x >= attackerPosX ? 1 : -1;
 
     if (blocked && defender.guardJustPressedFrames > 0) {
-      // --- PERFECT GUARD PARRY! ---
+      // --- PERFECT GUARD PARRY (and Feiying's 150ms Foresight Counter-Iaijutsu!) ---
       defender.guardJustPressedFrames = 0;
       defender.energy = Math.min(MAX_ENERGY, defender.energy + PERFECT_GUARD_ENERGY_GAIN);
       if (defender.sp < MAX_SP) {
         defender.sp = Math.min(MAX_SP, defender.sp + PERFECT_GUARD_SP_GAIN);
         events.push({ type: 'sp_gain', player: defender.playerIndex, sp: defender.sp });
       }
+      const dDef = defs[hit.defenderIdx];
+      if (dDef.hasIaijutsu && dDef.moves.parry_counter) {
+        defender.facing = (attacker.x >= defender.x ? 1 : -1) as 1 | -1;
+        state.parryFlashFrames = animFrames(3); // Exact 3f @ 12 FPS cross-star flare!
+        state.parryFlashX = hit.x;
+        state.parryFlashY = hit.y;
+        maxHitstop = Math.max(maxHitstop, 7); // ~116ms crisp foresight hitstop!
+        events.push({
+          type: 'perfect_guard',
+          defender: hit.defenderIdx,
+          attacker: hit.attackerIdx,
+          x: hit.x,
+          y: hit.y,
+        });
+        startMove(state, defender, dDef, 'parry_counter', events);
+        continue;
+      }
+
       defender.action = 'blockstun';
       defender.actionFrame = 0;
       defender.stunFrames = Math.min(4, hit.blockstun);
@@ -1559,6 +1769,36 @@ function applyPendingHits(
         blocked: false,
         element: hit.element,
       });
+
+      // Feiying 「绯樱印记」 planting & delayed sheathing detonations!
+      const aDef = defs[hit.attackerIdx];
+      if (aDef.hasIaijutsu && defender.hp > 0 && hit.sourceMoveId) {
+        if (hit.sourceMoveId === 'heavy') {
+          defender.sakuraMarkOwner = attacker.playerIndex;
+          defender.sakuraMarkTimer = 18; // 0.30s delayed cross-slash detonation right on sheathing!
+          defender.sakuraMarkAutoDetonate = true;
+          defender.sakuraMarkDouble = false;
+        } else if (hit.sourceMoveId === 'skill') {
+          if (defender.sakuraMarkTimer > 0 && defender.sakuraMarkOwner === attacker.playerIndex) {
+            detonateSakuraMark(state, attacker, defender, events);
+          } else {
+            defender.sakuraMarkOwner = attacker.playerIndex;
+            defender.sakuraMarkTimer = 90; // 1.5s persistent mark ready for 2nd-press detonation!
+            defender.sakuraMarkAutoDetonate = false;
+            defender.sakuraMarkDouble = false;
+          }
+        } else if (hit.sourceMoveId === 'parry_counter') {
+          defender.sakuraMarkOwner = attacker.playerIndex;
+          defender.sakuraMarkTimer = 16; // Explodes on F6 scabbard click for DOUBLE damage!
+          defender.sakuraMarkAutoDetonate = true;
+          defender.sakuraMarkDouble = true;
+        } else if (hit.sourceMoveId === 'ultimate') {
+          defender.sakuraMarkOwner = attacker.playerIndex;
+          defender.sakuraMarkTimer = 14; // Explodes on F8 scabbard click across full screen!
+          defender.sakuraMarkAutoDetonate = true;
+          defender.sakuraMarkDouble = true;
+        }
+      }
 
       if (brokeNow && defender.hp > 0) {
         triggerWeaknessBreak(state, attacker, defender, hit.x, hit.y, hit.element, events);
@@ -1759,8 +1999,9 @@ function resolveCombatHits(
           energyGainOnHit: move.energyGainOnHit,
           energyGainOnBlock: move.energyGainOnBlock,
           attackerRemainingFrames: Math.max(0, move.totalFrames - attacker.actionFrame),
-          heavy: move.id === 'heavy' || move.id === 'skill' || move.id === 'ultimate',
+          heavy: move.id === 'heavy' || move.id === 'skill' || move.id === 'ultimate' || move.id === 'parry_counter',
           element: aDef.element,
+          sourceMoveId: move.id,
         });
         break;
       }
@@ -1963,7 +2204,7 @@ function resolveCombatHits(
   }
 
   if (pendingHits.length > 0) {
-    applyPendingHits(state, pendingHits, events);
+    applyPendingHits(state, pendingHits, defs, events);
   }
 }
 
@@ -2026,7 +2267,7 @@ export function stepSimulation(
   const def0 = getDef(roster, f0.fighterId);
   const def1 = getDef(roster, f1.fighterId);
   const defs: readonly [FighterDef, FighterDef] = [def0, def1];
-  const platforms = getStagePlatforms(state.stageId, stages);
+  const stage = stages?.[state.stageId];
 
   state.frame += 1;
 
@@ -2079,9 +2320,11 @@ export function stepSimulation(
     if (shouldStepSlow) {
       f0.actionFrame += 1;
       f1.actionFrame += 1;
-      stepFighterPhysics(f0, def0, platforms, events);
-      stepFighterPhysics(f1, def1, platforms, events);
+      stepFighterPhysics(f0, def0, stage, events);
+      stepFighterPhysics(f1, def1, stage, events);
       resolvePushboxes(f0, def0, f1, def1);
+      if (f0.grounded && f0.standingPlatformId === null) f0.y = getStageGroundY(stage, f0.x);
+      if (f1.grounded && f1.standingPlatformId === null) f1.y = getStageGroundY(stage, f1.x);
     }
 
     if (state.phaseTimer <= 0) {
@@ -2112,17 +2355,22 @@ export function stepSimulation(
   stepFighterTimers(f0, state.trainingMode);
   stepFighterTimers(f1, state.trainingMode);
 
-  stepFighterBehavior(state, f0, f1, def0, events);
-  stepFighterBehavior(state, f1, f0, def1, events);
+  stepFighterBehavior(state, f0, f1, def0, defs, stage, events);
+  stepFighterBehavior(state, f1, f0, def1, defs, stage, events);
 
-  stepFighterPhysics(f0, def0, platforms, events);
-  stepFighterPhysics(f1, def1, platforms, events);
-  resolvePushboxes(f0, def0, f1, def1);
+  stepFighterPhysics(f0, def0, stage, events);
+  stepFighterPhysics(f1, def1, stage, events);
+  if (!isPassThroughActive(f0, def0) && !isPassThroughActive(f1, def1)) {
+    resolvePushboxes(f0, def0, f1, def1);
+    if (f0.grounded && f0.standingPlatformId === null) f0.y = getStageGroundY(stage, f0.x);
+    if (f1.grounded && f1.standingPlatformId === null) f1.y = getStageGroundY(stage, f1.x);
+  }
 
-  stepPuppet(f0, f1, def0);
-  stepPuppet(f1, f0, def1);
+  stepPuppet(f0, f1, def0, stage);
+  stepPuppet(f1, f0, def1, stage);
+  stepSakuraMarks(state, events);
 
-  stepProjectiles(state);
+  stepProjectiles(state, stage);
   resolveCombatHits(state, defs, events);
 
   if (state.trainingMode) {

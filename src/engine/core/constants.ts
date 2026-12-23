@@ -24,16 +24,17 @@ export const STAGE_FLOOR_SCREEN_Y = 304;
 
 /**
  * World-space stage geometry in Fixed units (1000 = 1 px).
- * 720px wide matches a 720x405 (exact 16:9) background canvas so camera pans cleanly
- * horizontally (0..80px) AND vertically when fighters duel on elevated platforms!
+ * 2160px wide (3x original 720px arena) × 520px tall panoramic multi-zone stages with
+ * stepped terraces, walkable staircases/ramps, architectural platforms, and bounce pads!
  */
-export const STAGE_WIDTH = toFixed(720);
-export const STAGE_MIN_X = toFixed(38);
-export const STAGE_MAX_X = toFixed(682);
-export const P1_SPAWN_X = toFixed(230);
-export const P2_SPAWN_X = toFixed(490);
-/** Maximum horizontal distance allowed between two fighters so both stay on camera. */
-export const MAX_FIGHTER_SEPARATION = toFixed(560);
+export const STAGE_WIDTH = toFixed(2160);
+export const STAGE_HEIGHT = 520;
+export const STAGE_MIN_X = toFixed(56);
+export const STAGE_MAX_X = toFixed(2104);
+export const P1_SPAWN_X = toFixed(950);
+export const P2_SPAWN_X = toFixed(1210);
+/** Maximum horizontal distance allowed between two fighters so both stay cleanly framed on dynamic zoom camera. */
+export const MAX_FIGHTER_SEPARATION = toFixed(700);
 
 /** Physics & timing constants (in fixed units per frame or frame counts). */
 export const GROUND_FRICTION = toFixed(0.72);

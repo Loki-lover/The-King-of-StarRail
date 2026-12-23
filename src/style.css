@@ -1012,12 +1012,40 @@ body {
 .kof-stage-hero-meta {
   position: absolute;
   left: 14px;
-  right: 14px;
+  right: 310px;
   bottom: 10px;
   z-index: 2;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.kof-stage-blueprint {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  z-index: 2;
+  width: clamp(210px, 28%, 280px);
+  padding: 5px 8px 4px;
+  background: rgba(6, 12, 26, 0.84);
+  border: 1px solid rgba(230, 194, 122, 0.5);
+  backdrop-filter: blur(3px);
+}
+
+.kof-bp-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--gold);
+  margin-bottom: 2px;
+  letter-spacing: 0.04em;
+}
+
+.kof-stage-blueprint svg {
+  display: block;
+  width: 100%;
+  height: 46px;
 }
 
 .kof-stage-hero-meta small {

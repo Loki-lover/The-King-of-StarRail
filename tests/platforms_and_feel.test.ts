@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { stepSimulation } from '../src/engine/core/simulation';
 import { createInitialGameState } from '../src/engine/core/stateFactory';
-import { toFixed } from '../src/engine/math/fixed';
+import { fromFixed, toFixed } from '../src/engine/math/fixed';
 import { InputBits } from '../src/engine/types/input';
+import { getStageGroundY } from '../src/engine/types/stage';
 import { DANHENG_DEF } from '../src/game/data/danheng';
 import { FIREFLY_DEF } from '../src/game/data/firefly';
 import { FIGHTER_ROSTER } from '../src/game/data/roster';
-import { PENACONY_STAGE, STAGE_MAP } from '../src/game/data/stages';
+import { HERTA_STAGE, PENACONY_STAGE, STAGE_MAP } from '../src/game/data/stages';
 
 describe('Jumpable Platforms & Combat Feel Upgrades', () => {
   it('jumps up through a one-way platform, lands cleanly on top, and drops through via DOWN+GUARD', () => {
@@ -155,5 +156,73 @@ describe('Jumpable Platforms & Combat Feel Upgrades', () => {
     stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
     expect(state.fighters[0].action).toBe('attack');
     expect(state.fighters[0].currentMove).toBe('light_1');
+  });
+
+  it('supports 3x panoramic stage terrain (2160px): smooth staircase elevation climbing & elevated terrace footing', () => {
+    expect(fromFixed(PENACONY_STAGE.width)).toBe(2160);
+    expect(fromFixed(HERTA_STAGE.width)).toBe(2160);
+    expect(PENACONY_STAGE.platforms.length).toBeGreaterThanOrEqual(8);
+    expect(HERTA_STAGE.platforms.length).toBeGreaterThanOrEqual(8);
+
+    const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, {
+      stageId: 'penacony',
+      skipIntro: true,
+    });
+    // Place Firefly at the base of the East Grand Red-Carpet Staircase (x=1510, y=0)
+    // and Dan Heng further east on the elevated terrace so camera/separation never clamps!
+    state.fighters[0].x = toFixed(1510);
+    state.fighters[0].y = 0;
+    state.fighters[1].x = toFixed(1860);
+    state.fighters[1].y = getStageGroundY(PENACONY_STAGE, toFixed(1860));
+
+    // Walk continuously RIGHT up the 120px grand staircase onto the +48px East Terrace!
+    for (let f = 0; f < 55; f++) {
+      stepSimulation(state, [InputBits.RIGHT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    }
+
+    expect(state.fighters[0].grounded).toBe(true);
+    expect(fromFixed(state.fighters[0].x)).toBeGreaterThan(1640);
+    expect(state.fighters[0].y).toBe(toFixed(48));
+
+    // Walk back LEFT down the staircase smoothly onto the y=0 Dream Boulevard landing strip without airborne jitter!
+    for (let f = 0; f < 60; f++) {
+      stepSimulation(state, [InputBits.LEFT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+    }
+    expect(state.fighters[0].grounded).toBe(true);
+    expect(fromFixed(state.fighters[0].x)).toBeLessThan(1520);
+    expect(state.fighters[0].y).toBe(0);
+  });
+
+  it('launches fighters cleanly on thematic Bounce Pads (Dream Bubble & Anti-Grav Pad) and refreshes air resources', () => {
+    for (const [stageId, stage] of [
+      ['penacony', PENACONY_STAGE],
+      ['herta', HERTA_STAGE],
+    ] as const) {
+      const state = createInitialGameState(FIREFLY_DEF, DANHENG_DEF, {
+        stageId,
+        skipIntro: true,
+      });
+      const pad = stage.bouncePads[0]!;
+      state.fighters[0].x = pad.x - toFixed(34);
+      state.fighters[0].y = 0;
+      state.fighters[0].airJumpsRemaining = 0;
+      state.fighters[0].airDashesRemaining = 0;
+      state.fighters[1].x = pad.x + toFixed(220);
+
+      let bounced = false;
+      for (let f = 0; f < 25; f++) {
+        const evs = stepSimulation(state, [InputBits.RIGHT, InputBits.NONE], FIGHTER_ROSTER, STAGE_MAP);
+        if (evs.some((e) => e.type === 'bounce_pad' && e.kind === pad.kind)) {
+          bounced = true;
+          break;
+        }
+      }
+
+      expect(bounced, `${stageId} bounce pad should trigger launch`).toBe(true);
+      expect(state.fighters[0].grounded).toBe(false);
+      expect(state.fighters[0].vy).toBeGreaterThan(toFixed(12));
+      expect(state.fighters[0].airJumpsRemaining).toBe(1);
+      expect(state.fighters[0].airDashesRemaining).toBe(1);
+    }
   });
 });

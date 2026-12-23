@@ -60,11 +60,36 @@ export function renderDebugBoxes(
     ctx.lineTo(px + pw, py);
     ctx.stroke();
   }
-  ctx.strokeStyle = 'rgba(34, 197, 94, 0.55)';
+  // Draw exact piecewise-linear walkable ground contour polyline!
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(34, 197, 94, 0.85)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(0, Math.round(floorY - camY));
-  ctx.lineTo(640, Math.round(floorY - camY));
+  if (stage.groundProfile.length >= 2) {
+    for (let i = 0; i < stage.groundProfile.length; i++) {
+      const pt = stage.groundProfile[i]!;
+      const gx = Math.round(fromFixed(pt.x) - camX);
+      const gy = Math.round(floorY - fromFixed(pt.y) - camY);
+      if (i === 0) ctx.moveTo(gx, gy);
+      else ctx.lineTo(gx, gy);
+    }
+  } else {
+    ctx.moveTo(0, Math.round(floorY - camY));
+    ctx.lineTo(640, Math.round(floorY - camY));
+  }
   ctx.stroke();
+
+  // Draw interactive Bounce Pad trigger zones in bright cyan-gold!
+  for (const pad of stage.bouncePads) {
+    const bx = Math.round(fromFixed(pad.x - pad.halfWidth) - camX);
+    const by = Math.round(floorY - fromFixed(pad.y) - 22 - camY);
+    const bw = Math.round(fromFixed(pad.halfWidth * 2));
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.fillRect(bx, by, bw, 24);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, 23);
+  }
   ctx.restore();
 
   for (let i = 0; i < 2; i++) {

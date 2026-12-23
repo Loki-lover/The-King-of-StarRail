@@ -2,7 +2,7 @@ import { VIEWPORT_HEIGHT, VIEWPORT_WIDTH } from '@engine/core/constants';
 import { fromFixed } from '@engine/math/fixed';
 import type { FighterDef } from '@engine/types/fighter';
 import type { RollbackStats } from '@engine/types/netcode';
-import type { StageDef } from '@engine/types/stage';
+import { getStageGroundY, type StageDef } from '@engine/types/stage';
 import type { FighterState, GameState, SimEvent } from '@engine/types/state';
 import { STAGE_LIST } from '@game/data/stages';
 import { FightingCamera } from './camera';
@@ -73,11 +73,11 @@ export class CanvasRenderer {
     this.syncHudCanvasResolution();
   }
 
-  reset(p1MaxHp: number, p2MaxHp: number): void {
+  reset(p1MaxHp: number, p2MaxHp: number, stage?: StageDef): void {
     this.vfx.clear();
     this.afterimages.length = 0;
     this.hud.reset(p1MaxHp, p2MaxHp);
-    this.camera.shakeIntensity = 0;
+    this.camera.resetForStage(stage);
   }
 
   handleEvents(events: readonly SimEvent[], stage: StageDef): void {
@@ -93,7 +93,7 @@ export class CanvasRenderer {
   ): void {
     this.syncHudCanvasResolution();
 
-    this.camera.update(state);
+    this.camera.update(state, stage);
     this.vfx.update(state, stage.floorImageY);
     this.updateAfterimages(state);
 
@@ -114,7 +114,16 @@ export class CanvasRenderer {
       ctx.translate(-VIEWPORT_WIDTH / 2, -VIEWPORT_HEIGHT / 2);
     }
 
-    this.stageRenderer.render(ctx, stage, state.fighters, camX, camY, state.frame, dimFactor);
+    this.stageRenderer.render(
+      ctx,
+      stage,
+      state.fighters,
+      camX,
+      camY,
+      this.camera.zoom,
+      state.frame,
+      dimFactor,
+    );
     this.renderAfterimages(ctx, stage, camX, camY);
 
     const drawOrder: [0 | 1, 0 | 1] =
@@ -184,6 +193,40 @@ export class CanvasRenderer {
 
     this.vfx.renderWorld(ctx, camX, camY);
 
+    // Feiying 3f Foresight Parry Cross-Star Flash VFX & brief high-contrast crimson flash!
+    if (state.parryFlashFrames > 0) {
+      const flashTick = 15 - state.parryFlashFrames;
+      const flashSprite = this.sprites.resolveFrame('feiying', 'parry_flash', flashTick, true);
+      if (state.parryFlashFrames >= 13) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.24)';
+        ctx.fillRect(0, 0, VIEWPORT_WIDTH, VIEWPORT_HEIGHT);
+        ctx.restore();
+      }
+      if (flashSprite) {
+        const px = Math.round(fromFixed(state.parryFlashX) - camX);
+        const py = Math.round(stage.floorImageY - fromFixed(state.parryFlashY) - camY);
+        const ax = (flashSprite.rect.anchorX ?? flashSprite.rect.w / 2) * flashSprite.scale;
+        const ay = (flashSprite.rect.anchorY ?? flashSprite.rect.h / 2) * flashSprite.scale;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.translate(px, py);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(
+          flashSprite.image,
+          flashSprite.rect.x,
+          flashSprite.rect.y,
+          flashSprite.rect.w,
+          flashSprite.rect.h,
+          Math.round(-ax),
+          Math.round(-ay),
+          Math.round(flashSprite.rect.w * flashSprite.scale),
+          Math.round(flashSprite.rect.h * flashSprite.scale),
+        );
+        ctx.restore();
+      }
+    }
+
     if (this.showDebug) {
       renderDebugBoxes(ctx, state, defs, stage, camX, camY);
     }
@@ -213,8 +256,8 @@ export class CanvasRenderer {
     this.vfx.renderPopupsHD(hCtx, camX, camY);
     hCtx.restore();
 
-    // Crisp HD HUD (portraits, HP/Toughness/SP/Ult, announcements, Super Flash cut-in)
-    this.hud.render(hCtx, state, defs, this.sprites);
+    // Crisp HD HUD (portraits, HP/Toughness/SP/Ult, announcements, Stage Minimap, Super Flash cut-in)
+    this.hud.render(hCtx, state, defs, stage, this.camera, this.sprites);
 
     // Crisp HD F1 Debug Telemetry text panel
     if (this.showDebug) {
@@ -288,10 +331,19 @@ export class CanvasRenderer {
         (f.action === 'attack' &&
           (f.currentMove === 'skill' ||
             f.currentMove === 'enhanced_skill' ||
+            f.currentMove === 'parry_counter' ||
+            (f.fighterId === 'feiying' && f.currentMove === 'heavy') ||
             f.currentMove === 'ultimate')) ||
         (f.enhancedFrames > 0 && state.frame % 6 === 0);
 
-      if (activeTrail && state.frame % 3 === 0) {
+      const trailModulo =
+        f.fighterId === 'feiying' &&
+        f.action === 'attack' &&
+        (f.currentMove === 'parry_counter' || f.currentMove === 'heavy' || f.currentMove === 'skill')
+          ? 2
+          : 3;
+
+      if (activeTrail && state.frame % trailModulo === 0) {
         this.afterimages.push({
           fighterId: f.fighterId,
           clipKey: this.resolveClipKey(f),
@@ -346,7 +398,7 @@ export class CanvasRenderer {
   }
 
   private findShadowAltitude(fighter: FighterState, stage: StageDef): number {
-    let bestY = 0;
+    let bestY = fromFixed(getStageGroundY(stage, fighter.x));
     for (const plat of stage.platforms) {
       if (
         fighter.y >= plat.y &&
@@ -477,9 +529,10 @@ export class CanvasRenderer {
     const sx = Math.round(worldX - camX);
     const sy = Math.round(stage.floorImageY - worldY - camY) + hoverBob;
 
-    // Soft floating shadow projected onto ground below Garmentmaker.
-    const shadowY = Math.round(stage.floorImageY - camY);
-    const shadowScale = Math.max(0.32, 1 - worldY / 210);
+    // Soft floating shadow projected onto ground contour below Garmentmaker.
+    const groundAlt = fromFixed(getStageGroundY(stage, puppet.x));
+    const shadowY = Math.round(stage.floorImageY - groundAlt - camY);
+    const shadowScale = Math.max(0.32, 1 - Math.max(0, worldY - groundAlt) / 210);
     ctx.save();
     ctx.fillStyle = 'rgba(250, 204, 21, 0.16)';
     ctx.beginPath();
@@ -762,38 +815,81 @@ export class CanvasRenderer {
       Math.round(rect.h * scale),
     );
 
-    // Independent Ultimate VFX Beam Overlay (e.g., Dan Heng's 4f Diagonal Dragon Wind Shockwave Beam!)
+    // Independent Ultimate VFX Beam / Dimensional Slash Web Overlay
+    // (Dan Heng's 4f Diagonal Dragon Wind Beam OR Feiying's 5f Dimensional Sakura Slash Web!)
     if (
       fighter.action === 'attack' &&
       fighter.currentMove === 'ultimate' &&
       fighter.actionFrame >= 10 &&
-      fighter.actionFrame <= 30 &&
-      this.sprites.hasClip(fighter.fighterId, 'ult_beam')
+      fighter.actionFrame <= 35
     ) {
-      const beamSprite = this.sprites.resolveFrame(
-        fighter.fighterId,
-        'ult_beam',
-        fighter.actionFrame - 10,
-        true,
-      );
-      if (beamSprite) {
-        const bAx = (beamSprite.rect.anchorX ?? beamSprite.rect.w / 2) * beamSprite.scale;
-        const bAy = (beamSprite.rect.anchorY ?? beamSprite.rect.h / 2) * beamSprite.scale;
+      const vfxClip =
+        fighter.fighterId === 'feiying' && this.sprites.hasClip('feiying', 'ult_web')
+          ? 'ult_web'
+          : fighter.actionFrame <= 30 && this.sprites.hasClip(fighter.fighterId, 'ult_beam')
+            ? 'ult_beam'
+            : null;
+      if (vfxClip) {
+        const beamSprite = this.sprites.resolveFrame(
+          fighter.fighterId,
+          vfxClip,
+          fighter.actionFrame - 10,
+          true,
+        );
+        if (beamSprite) {
+          const bScale = vfxClip === 'ult_web' ? 1.35 : 1.0;
+          const bAx = (beamSprite.rect.anchorX ?? beamSprite.rect.w / 2) * beamSprite.scale * bScale;
+          const bAy = (beamSprite.rect.anchorY ?? beamSprite.rect.h / 2) * beamSprite.scale * bScale;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = 0.96;
+          ctx.translate(vfxClip === 'ult_web' ? 48 : 38, -44);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(
+            beamSprite.image,
+            beamSprite.rect.x,
+            beamSprite.rect.y,
+            beamSprite.rect.w,
+            beamSprite.rect.h,
+            Math.round(-bAx),
+            Math.round(-bAy),
+            Math.round(beamSprite.rect.w * beamSprite.scale * bScale),
+            Math.round(beamSprite.rect.h * beamSprite.scale * bScale),
+          );
+          ctx.restore();
+        }
+      }
+    }
+
+    // Feiying 「绯樱印记」 active blossom emblem OR 4f crimson X-slash detonation overlay on this fighter!
+    if (
+      (fighter.sakuraMarkTimer > 0 || fighter.sakuraDetonateAnimFrames > 0) &&
+      this.sprites.hasClip('feiying', 'sakura_mark')
+    ) {
+      const markTick =
+        fighter.sakuraDetonateAnimFrames > 0
+          ? 20 - fighter.sakuraDetonateAnimFrames
+          : globalFrame % 10; // Gentle pulse between F1-F2 while marked!
+      const markSprite = this.sprites.resolveFrame('feiying', 'sakura_mark', markTick, true);
+      if (markSprite) {
+        const mScale = fighter.sakuraDetonateAnimFrames > 0 ? 1.05 : 0.62;
+        const mAx = (markSprite.rect.anchorX ?? markSprite.rect.w / 2) * markSprite.scale * mScale;
+        const mAy = (markSprite.rect.anchorY ?? markSprite.rect.h / 2) * markSprite.scale * mScale;
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.94;
-        ctx.translate(38, -42);
+        ctx.globalAlpha = fighter.sakuraDetonateAnimFrames > 0 ? 0.96 : 0.84;
+        ctx.translate(0, -42);
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(
-          beamSprite.image,
-          beamSprite.rect.x,
-          beamSprite.rect.y,
-          beamSprite.rect.w,
-          beamSprite.rect.h,
-          Math.round(-bAx),
-          Math.round(-bAy),
-          Math.round(beamSprite.rect.w * beamSprite.scale),
-          Math.round(beamSprite.rect.h * beamSprite.scale),
+          markSprite.image,
+          markSprite.rect.x,
+          markSprite.rect.y,
+          markSprite.rect.w,
+          markSprite.rect.h,
+          Math.round(-mAx),
+          Math.round(-mAy),
+          Math.round(markSprite.rect.w * markSprite.scale * mScale),
+          Math.round(markSprite.rect.h * markSprite.scale * mScale),
         );
         ctx.restore();
       }

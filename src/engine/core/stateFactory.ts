@@ -102,6 +102,11 @@ export function createFighterState(
     lastFrameAdvantage: 0,
     heavyHoldFrames: 0,
     puppet: def.hasPuppet ? createInitialPuppet(spawnX, facing) : null,
+    sakuraMarkTimer: 0,
+    sakuraMarkOwner: -1,
+    sakuraMarkAutoDetonate: false,
+    sakuraMarkDouble: false,
+    sakuraDetonateAnimFrames: 0,
   };
 }
 
@@ -126,6 +131,9 @@ export function createInitialGameState(
     superFlashFrames: 0,
     superFlashOwner: -1,
     superFlashMoveName: '',
+    parryFlashFrames: 0,
+    parryFlashX: 0,
+    parryFlashY: 0,
     trainingMode,
     winner: -1,
     nextProjectileId: 1,
@@ -153,6 +161,9 @@ export function resetRoundState(
   state.superFlashFrames = 0;
   state.superFlashOwner = -1;
   state.superFlashMoveName = '';
+  state.parryFlashFrames = 0;
+  state.parryFlashX = 0;
+  state.parryFlashY = 0;
   state.projectiles = [];
   state.fighters = [
     createFighterState(0, p1Def, f0.roundsWon, Math.min(50, f0.energy)),
@@ -229,6 +240,11 @@ function cloneFighter(f: FighterState): FighterState {
     lastFrameAdvantage: f.lastFrameAdvantage,
     heavyHoldFrames: f.heavyHoldFrames,
     puppet: clonePuppet(f.puppet),
+    sakuraMarkTimer: f.sakuraMarkTimer,
+    sakuraMarkOwner: f.sakuraMarkOwner,
+    sakuraMarkAutoDetonate: f.sakuraMarkAutoDetonate,
+    sakuraMarkDouble: f.sakuraMarkDouble,
+    sakuraDetonateAnimFrames: f.sakuraDetonateAnimFrames,
   };
 }
 
@@ -276,6 +292,9 @@ export function cloneGameState(state: GameState): GameState {
     superFlashFrames: state.superFlashFrames,
     superFlashOwner: state.superFlashOwner,
     superFlashMoveName: state.superFlashMoveName,
+    parryFlashFrames: state.parryFlashFrames,
+    parryFlashX: state.parryFlashX,
+    parryFlashY: state.parryFlashY,
     trainingMode: state.trainingMode,
     winner: state.winner,
     nextProjectileId: state.nextProjectileId,
@@ -323,6 +342,7 @@ export function hashGameState(state: GameState): number {
   h = fnvMixInt(h, state.koSlowMoFrames);
   h = fnvMixInt(h, state.superFlashFrames);
   h = fnvMixInt(h, state.superFlashOwner);
+  h = fnvMixInt(h, state.parryFlashFrames);
   h = fnvMixInt(h, state.winner);
   h = fnvMixInt(h, state.nextProjectileId);
 
@@ -362,6 +382,11 @@ export function hashGameState(state: GameState): number {
     h = fnvMixStr(h, f.comboChainNext ?? '');
     h = fnvMixInt(h, f.comboChainTimer);
     h = fnvMixInt(h, f.heavyHoldFrames);
+    h = fnvMixInt(h, f.sakuraMarkTimer);
+    h = fnvMixInt(h, f.sakuraMarkOwner);
+    h = fnvMixInt(h, f.sakuraMarkAutoDetonate ? 1 : 0);
+    h = fnvMixInt(h, f.sakuraMarkDouble ? 1 : 0);
+    h = fnvMixInt(h, f.sakuraDetonateAnimFrames);
     if (f.puppet) {
       h = fnvMixInt(h, f.puppet.active ? 1 : 0);
       h = fnvMixInt(h, f.puppet.hp);

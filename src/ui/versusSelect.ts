@@ -1,5 +1,7 @@
 import type { SynthAudio } from '@audio/synthAudio';
+import { fromFixed } from '@engine/math/fixed';
 import type { ElementType, FighterDef, PathType } from '@engine/types/fighter';
+import type { StageDef } from '@engine/types/stage';
 import { FIGHTER_LIST } from '@game/data/roster';
 import { STAGE_LIST } from '@game/data/stages';
 import type { PlayMode } from '@game/session/gameSession';
@@ -24,6 +26,8 @@ interface StageSlot {
   englishName: string;
   backgroundUrl?: string;
   platformCount?: number;
+  bouncePadCount?: number;
+  stageDef?: StageDef;
   accentColor: string;
 }
 
@@ -171,13 +175,15 @@ export class VersusSelectOverlay {
         englishName: s.englishName,
         backgroundUrl: s.backgroundUrl,
         platformCount: s.platforms.length,
+        bouncePadCount: s.bouncePads.length,
+        stageDef: s,
         accentColor: s.accentColor,
       })),
       {
         kind: 'random' as const,
         id: 'random_stage',
         name: '随机舞台 · RANDOM',
-        subtitle: '进入战斗时随机抽取一个跃层竞技舞台',
+        subtitle: '进入战斗时随机抽取一个 3× 全景立体竞技舞台',
         englishName: 'RANDOM STAGE',
         accentColor: '#facc15',
       },
@@ -723,6 +729,58 @@ export class VersusSelectOverlay {
     `;
   }
 
+  private renderTerrainBlueprintSvg(stage: StageDef): string {
+    const W = 280;
+    const H = 68;
+    const worldW = Math.max(1, fromFixed(stage.width));
+    const maxAlt = 285;
+    const toX = (wx: number) => ((wx / worldW) * (W - 12) + 6).toFixed(1);
+    const toY = (wy: number) => (H - 8 - (wy / maxAlt) * (H - 18)).toFixed(1);
+
+    const groundPts = [
+      `${toX(0)},${H - 4}`,
+      ...stage.groundProfile.map((p) => `${toX(fromFixed(p.x))},${toY(fromFixed(p.y))}`),
+      `${toX(worldW)},${H - 4}`,
+    ].join(' ');
+
+    const platRects = stage.platforms
+      .map((p) => {
+        const px = Number(toX(fromFixed(p.x)));
+        const pw = Math.max(8, (fromFixed(p.width) / worldW) * (W - 12));
+        const py = Number(toY(fromFixed(p.y)));
+        return `<rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pw.toFixed(1)}" height="3" rx="1" fill="${stage.secondaryColor}" />`;
+      })
+      .join('');
+
+    const padDots = stage.bouncePads
+      .map((pad) => {
+        const cx = toX(fromFixed(pad.x));
+        const cy = (Number(toY(fromFixed(pad.y))) - 3).toFixed(1);
+        const col = pad.kind === 'dream_bubble' ? '#f0abfc' : '#38bdf8';
+        return `<circle cx="${cx}" cy="${cy}" r="3.4" fill="${col}" stroke="#ffffff" stroke-width="0.9" />`;
+      })
+      .join('');
+
+    const zoneDiv1 = toX(worldW / 3);
+    const zoneDiv2 = toX((worldW * 2) / 3);
+
+    return `
+      <div class="kof-stage-blueprint" title="3× 全景立体地形轮廓示意图">
+        <div class="kof-bp-header">
+          <span>3× 地形轮廓 · 2160px</span>
+          <span>西区 / 中区 / 东区</span>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" preserveAspectRatio="none">
+          <line x1="${zoneDiv1}" y1="6" x2="${zoneDiv1}" y2="${H - 4}" stroke="rgba(148,163,184,0.28)" stroke-dasharray="2 2" />
+          <line x1="${zoneDiv2}" y1="6" x2="${zoneDiv2}" y2="${H - 4}" stroke="rgba(148,163,184,0.28)" stroke-dasharray="2 2" />
+          <polygon points="${groundPts}" fill="rgba(148,163,184,0.22)" stroke="${stage.accentColor}" stroke-width="1.6" />
+          ${platRects}
+          ${padDots}
+        </svg>
+      </div>
+    `;
+  }
+
   private renderStagePhase(): string {
     const f1 = FIGHTER_LIST.find((f) => f.id === this.p1FighterId) ?? FIGHTER_LIST[0]!;
     const f2 = FIGHTER_LIST.find((f) => f.id === this.p2FighterId) ?? FIGHTER_LIST[1]!;
@@ -734,17 +792,19 @@ export class VersusSelectOverlay {
         ? `
           <div class="kof-stage-random-preview">
             <div class="kof-stage-random-q">?</div>
-            <strong>RANDOM ARENA · 随机跃层竞技舞台</strong>
-            <span>进入战斗时将在全部星穹跃层舞台中随机抽取</span>
+            <strong>RANDOM ARENA · 随机 3× 立体竞技舞台</strong>
+            <span>进入战斗时将在全部 3× 全景立体地形舞台中随机抽取</span>
           </div>
         `
         : `
           <img class="kof-stage-hero-img" src="${curStage.backgroundUrl}" alt="${curStage.name}" />
           <div class="kof-stage-hero-scrim"></div>
           <div class="kof-stage-plat-badges">
-            <span>✦ ${curStage.platformCount ?? 3} 跃层可落脚平台</span>
-            <span>↓+格挡 / ↓↓ 下穿平台</span>
+            <span>✦ 3× 超大地图 (2160px)</span>
+            <span>${curStage.platformCount ?? 8} 建筑地形 · ${curStage.bouncePadCount ?? 2} 跃迁点</span>
+            <span>阶梯通行 / ↓+格挡下穿</span>
           </div>
+          ${curStage.stageDef ? this.renderTerrainBlueprintSvg(curStage.stageDef) : ''}
           <div class="kof-stage-hero-meta">
             <small>${curStage.englishName}</small>
             <strong>${curStage.name}</strong>
@@ -764,7 +824,7 @@ export class VersusSelectOverlay {
             }
             <div class="kof-stage-card-label">
               <strong>${s.name.split(' · ')[0]}</strong>
-              <span>${s.kind === 'random' ? 'RANDOM' : `${s.platformCount ?? 3} 平台`}</span>
+              <span>${s.kind === 'random' ? 'RANDOM' : `3× · ${s.platformCount ?? 8} 地形`}</span>
             </div>
           </button>
         `;
