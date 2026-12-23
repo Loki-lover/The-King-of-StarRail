@@ -67,7 +67,8 @@ export const ROUNDS_TO_WIN = 2;
 
 /** Input feel constants. */
 export const INPUT_HISTORY_LENGTH = 16;
-export const INPUT_BUFFER_WINDOW = 8;
+export const INPUT_BUFFER_WINDOW = 14;
+export const COMBO_CHAIN_GRACE_FRAMES = 14;
 export const DASH_DOUBLE_TAP_WINDOW = 12;
 
 /** Honkai: Star Rail combat resource rules. */

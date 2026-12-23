@@ -91,13 +91,17 @@ export function detectDoubleTapDown(fighter: FighterState): boolean {
 /**
  * Updates attack, jump, and Perfect Guard input buffers so responsive inputs are never dropped.
  */
-export function updateInputBuffers(fighter: FighterState, def: FighterDef): void {
+export function updateInputBuffers(
+  fighter: FighterState,
+  def: FighterDef,
+  frozen = false,
+): void {
   const airborne = !fighter.grounded;
 
   // Jump input buffer (forgiving landing-jump timing).
   if (isJustPressed(fighter, InputBits.UP)) {
     fighter.jumpBufferFrames = JUMP_BUFFER_FRAMES;
-  } else if (fighter.jumpBufferFrames > 0) {
+  } else if (!frozen && fighter.jumpBufferFrames > 0) {
     fighter.jumpBufferFrames -= 1;
   }
 
@@ -108,7 +112,7 @@ export function updateInputBuffers(fighter: FighterState, def: FighterDef): void
     (isJustPressed(fighter, backBit) && fighter.grounded)
   ) {
     fighter.guardJustPressedFrames = PERFECT_GUARD_WINDOW;
-  } else if (fighter.guardJustPressedFrames > 0) {
+  } else if (!frozen && fighter.guardJustPressedFrames > 0) {
     fighter.guardJustPressedFrames -= 1;
   }
 
@@ -142,6 +146,12 @@ export function updateInputBuffers(fighter: FighterState, def: FighterDef): void
       def.moves.light_3
     ) {
       requested = 'light_3';
+    } else if (
+      fighter.comboChainTimer > 0 &&
+      fighter.comboChainNext &&
+      def.moves[fighter.comboChainNext]
+    ) {
+      requested = fighter.comboChainNext;
     } else {
       requested = 'light_1';
     }
@@ -150,7 +160,7 @@ export function updateInputBuffers(fighter: FighterState, def: FighterDef): void
   if (requested && def.moves[requested]) {
     fighter.bufferedMove = requested;
     fighter.bufferedMoveTimer = INPUT_BUFFER_WINDOW;
-  } else if (fighter.bufferedMoveTimer > 0) {
+  } else if (!frozen && fighter.bufferedMoveTimer > 0) {
     fighter.bufferedMoveTimer -= 1;
     if (fighter.bufferedMoveTimer === 0) {
       fighter.bufferedMove = null;

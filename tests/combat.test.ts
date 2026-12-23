@@ -33,11 +33,14 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     expect(state.fighters[0].sp).toBe(3); // +1 SP gained!
     expect(state.fighters[1].hp).toBeLessThan(state.fighters[1].maxHp);
 
-    // Clear hitstop, then press LIGHT again to cancel into light_2!
+    // Clear hitstop, then press LIGHT again to buffer cancel into light_2!
     while (state.hitstopFrames > 0) {
       stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
     }
     stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 8 && state.fighters[0].currentMove !== 'light_2'; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
     expect(state.fighters[0].currentMove).toBe('light_2');
 
     // Wait for light_2 to hit, clear hitstop, then press LIGHT a third time for Firefly's 3-hit Cross Slash!
@@ -50,7 +53,18 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
       stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
     }
     stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 8 && state.fighters[0].currentMove !== 'light_3'; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
     expect(state.fighters[0].currentMove).toBe('light_3');
+
+    // Verify hit 3 cleanly connects as a true 3-hit combo!
+    for (let i = 0; i < 20; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[0].moveHasConnected) break;
+    }
+    expect(state.fighters[0].moveHasConnected).toBe(true);
+    expect(state.fighters[1].comboCount).toBe(3);
   });
 
   it('switches Firefly Skill to Enhanced Blazing Whirlwind and launches sword_wave projectile during Ultimate', () => {
@@ -111,6 +125,9 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     }
 
     stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 8 && state.fighters[0].currentMove !== 'light_2'; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
     expect(state.fighters[0].currentMove).toBe('light_2');
 
     for (let i = 0; i < 16; i++) {
@@ -123,7 +140,17 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     }
 
     stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 8 && state.fighters[0].currentMove !== 'light_3'; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
     expect(state.fighters[0].currentMove).toBe('light_3');
+
+    for (let i = 0; i < 20; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[0].moveHasConnected) break;
+    }
+    expect(state.fighters[0].moveHasConnected).toBe(true);
+    expect(state.fighters[1].comboCount).toBe(3);
   });
 
   it('supports Guarding and triggers Weakness Break when Toughness hits 0', () => {
@@ -312,5 +339,50 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     stepSimulation(state, [InputBits.ULTIMATE, InputBits.NONE], FIGHTER_ROSTER);
     expect(state.fighters[0].enhancedFrames).toBe(600);
     expect(state.fighters[0].puppet!.action).toBe('ult');
+  });
+
+  it('executes full 3-hit light combo on WHIFF (empty air) and rhythmic delayed taps for all 3 fighters', () => {
+    for (const fighterDef of [FIREFLY_DEF, DANHENG_DEF, AGLAEA_DEF]) {
+      const state = createInitialGameState(fighterDef, DANHENG_DEF, { skipIntro: true });
+      // Place opponent far away so every swing completely whiffs!
+      state.fighters[0].x = toFixed(160);
+      state.fighters[1].x = toFixed(600);
+
+      // Hit 1 on whiff
+      stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+      expect(state.fighters[0].currentMove).toBe('light_1');
+
+      // Mash Hit 2 mid-swing (whiff cancel!)
+      for (let i = 0; i < 10; i++) {
+        stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      }
+      stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+      let sawLight2 = false;
+      for (let i = 0; i < 12; i++) {
+        stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+        if (state.fighters[0].currentMove === 'light_2') {
+          sawLight2 = true;
+          break;
+        }
+      }
+      expect(sawLight2, `${fighterDef.id} should whiff-chain into light_2`).toBe(true);
+
+      // Let light_2 finish all the way to idle + wait 5 ticks (rhythmic human delay inside grace window!)
+      for (let i = 0; i < 30; i++) {
+        stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+        if (state.fighters[0].action === 'idle') break;
+      }
+      expect(state.fighters[0].action).toBe('idle');
+      for (let i = 0; i < 5; i++) {
+        stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      }
+
+      // Tap LIGHT again -> MUST link cleanly into light_3 instead of resetting to light_1!
+      stepSimulation(state, [InputBits.LIGHT, InputBits.NONE], FIGHTER_ROSTER);
+      expect(
+        state.fighters[0].currentMove,
+        `${fighterDef.id} should link into light_3 within post-recovery grace window`,
+      ).toBe('light_3');
+    }
   });
 });

@@ -23,6 +23,7 @@ import {
   AIR_DASH_DURATION,
   AIR_FRICTION,
   animFrames,
+  COMBO_CHAIN_GRACE_FRAMES,
   COMBO_SCALING_MIN_PCT,
   COMBO_SCALING_STEP_PCT,
   COYOTE_TIME_FRAMES,
@@ -433,6 +434,8 @@ function startMove(
   fighter.currentMove = moveId;
   fighter.moveHasConnected = false;
   fighter.moveHasHitPuppet = false;
+  fighter.comboChainNext = null;
+  fighter.comboChainTimer = 0;
 
   if (fighter.grounded) {
     // Keep slight dash carry momentum on neutral attacks for fluid offensive feel!
@@ -560,6 +563,12 @@ function stepFighterTimers(fighter: FighterState, trainingMode: boolean): void {
   if (fighter.enhancedFrames > 0) fighter.enhancedFrames -= 1;
   if (fighter.dropThroughFrames > 0) fighter.dropThroughFrames -= 1;
   if (fighter.coyoteFrames > 0) fighter.coyoteFrames -= 1;
+  if (fighter.comboChainTimer > 0) {
+    fighter.comboChainTimer -= 1;
+    if (fighter.comboChainTimer === 0) {
+      fighter.comboChainNext = null;
+    }
+  }
 
   if (fighter.toughnessRegenCooldown > 0) {
     fighter.toughnessRegenCooldown -= 1;
@@ -603,6 +612,16 @@ function stepFighterBehavior(
   ) {
     fighter.comboCount = 0;
     fighter.comboDamage = 0;
+  }
+
+  // Clear post-recovery light combo link window if fighter transitions into defensive/mobility/stun states.
+  if (
+    fighter.action !== 'idle' &&
+    fighter.action !== 'walk_f' &&
+    fighter.action !== 'walk_b'
+  ) {
+    fighter.comboChainNext = null;
+    fighter.comboChainTimer = 0;
   }
 
   // Auto-face opponent ONLY when actively guarding so players have full free directional control!
@@ -837,27 +856,47 @@ function stepFighterBehavior(
         return;
       }
 
-      // Target-combo / Special / Ultimate cancel on hit or block!
-      if (
-        fighter.moveHasConnected &&
-        move.cancelInto &&
-        move.cancelWindowStart !== undefined &&
-        fighter.actionFrame >= move.cancelWindowStart &&
-        fighter.bufferedMove &&
-        move.cancelInto.includes(fighter.bufferedMove)
-      ) {
+      // Target-combo (light_1 -> light_2 -> light_3 works on BOTH hit AND whiff!)
+      // and Special / Heavy / Ultimate cancels on hit/block (or puppet hit!).
+      if (move.cancelInto && fighter.bufferedMove && move.cancelInto.includes(fighter.bufferedMove)) {
         const cancelTarget = fighter.bufferedMove;
-        if (startMove(state, fighter, def, cancelTarget, events)) {
-          consumeBufferedMove(fighter);
-          return;
+        const isLightChain =
+          (move.id === 'light_1' && cancelTarget === 'light_2') ||
+          (move.id === 'light_2' && cancelTarget === 'light_3');
+        const didConnect = fighter.moveHasConnected || fighter.moveHasHitPuppet;
+        const minCancelFrame = isLightChain
+          ? didConnect
+            ? Math.max(move.cancelWindowStart ?? 10, 10)
+            : Math.min(move.totalFrames - 5, Math.max(move.cancelWindowStart ?? 12, 14))
+          : (move.cancelWindowStart ?? 1);
+
+        if ((isLightChain || didConnect) && fighter.actionFrame >= minCancelFrame) {
+          if (startMove(state, fighter, def, cancelTarget, events)) {
+            consumeBufferedMove(fighter);
+            return;
+          }
         }
       }
 
       if (fighter.actionFrame >= move.totalFrames) {
+        const finishedMove = move.id;
         fighter.currentMove = null;
         fighter.moveHasConnected = false;
+        fighter.moveHasHitPuppet = false;
         fighter.action = fighter.grounded ? 'idle' : 'airborne';
         fighter.actionFrame = 0;
+
+        // Grant a short natural rhythm link window after light_1 / light_2 recovery
+        // so tapping J at normal human cadence smoothly continues into hit 2 / hit 3!
+        if (fighter.grounded) {
+          if (finishedMove === 'light_1' && def.moves.light_2) {
+            fighter.comboChainNext = 'light_2';
+            fighter.comboChainTimer = COMBO_CHAIN_GRACE_FRAMES;
+          } else if (finishedMove === 'light_2' && def.moves.light_3) {
+            fighter.comboChainNext = 'light_3';
+            fighter.comboChainTimer = COMBO_CHAIN_GRACE_FRAMES;
+          }
+        }
       }
       return;
     }
@@ -1102,10 +1141,12 @@ function stepFighterBehavior(
         }
       }
 
-      // 1. Check buffered attacks first!
+      // 1. Check buffered attacks first (preserving light_2 / light_3 if inside post-recovery link window!).
       if (fighter.bufferedMove) {
+        const isValidLink =
+          fighter.comboChainTimer > 0 && fighter.comboChainNext === fighter.bufferedMove;
         const moveId: MoveId =
-          fighter.bufferedMove === 'light_2' || fighter.bufferedMove === 'light_3'
+          (fighter.bufferedMove === 'light_2' || fighter.bufferedMove === 'light_3') && !isValidLink
             ? 'light_1'
             : fighter.bufferedMove;
         if (startMove(state, fighter, def, moveId, events)) {
@@ -1995,9 +2036,10 @@ export function stepSimulation(
   pushInputHistory(f0, in0);
   pushInputHistory(f1, in1);
 
+  const inputFrozen = state.superFlashFrames > 0 || state.hitstopFrames > 0;
   if (state.phase === 'fighting') {
-    updateInputBuffers(f0, def0);
-    updateInputBuffers(f1, def1);
+    updateInputBuffers(f0, def0, inputFrozen);
+    updateInputBuffers(f1, def1, inputFrozen);
   }
 
   // Super Flash dramatic freeze.

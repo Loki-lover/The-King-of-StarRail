@@ -96,6 +96,8 @@ export function createFighterState(
     inputHistory,
     bufferedMove: null,
     bufferedMoveTimer: 0,
+    comboChainNext: null,
+    comboChainTimer: 0,
     roundsWon,
     lastFrameAdvantage: 0,
     heavyHoldFrames: 0,
@@ -221,6 +223,8 @@ function cloneFighter(f: FighterState): FighterState {
     inputHistory: f.inputHistory.slice(),
     bufferedMove: f.bufferedMove,
     bufferedMoveTimer: f.bufferedMoveTimer,
+    comboChainNext: f.comboChainNext,
+    comboChainTimer: f.comboChainTimer,
     roundsWon: f.roundsWon,
     lastFrameAdvantage: f.lastFrameAdvantage,
     heavyHoldFrames: f.heavyHoldFrames,
@@ -355,6 +359,8 @@ export function hashGameState(state: GameState): number {
     h = fnvMixInt(h, f.roundsWon);
     h = fnvMixStr(h, f.bufferedMove ?? '');
     h = fnvMixInt(h, f.bufferedMoveTimer);
+    h = fnvMixStr(h, f.comboChainNext ?? '');
+    h = fnvMixInt(h, f.comboChainTimer);
     h = fnvMixInt(h, f.heavyHoldFrames);
     if (f.puppet) {
       h = fnvMixInt(h, f.puppet.active ? 1 : 0);

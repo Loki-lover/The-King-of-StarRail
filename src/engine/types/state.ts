@@ -81,6 +81,9 @@ export interface FighterState {
   inputHistory: FrameInput[];
   bufferedMove: MoveId | null;
   bufferedMoveTimer: number;
+  /** Short post-recovery link window so rhythmic J -> J -> J never drops back to light_1! */
+  comboChainNext: MoveId | null;
+  comboChainTimer: number;
 
   roundsWon: number;
   lastFrameAdvantage: number;
