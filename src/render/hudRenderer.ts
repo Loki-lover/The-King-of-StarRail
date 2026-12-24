@@ -1,4 +1,11 @@
-import { ROUNDS_TO_WIN, SIM_FPS, VIEWPORT_HEIGHT, VIEWPORT_WIDTH } from '@engine/core/constants';
+import {
+  ROUND_INTRO_FRAMES,
+  ROUND_OVER_FRAMES,
+  ROUNDS_TO_WIN,
+  SIM_FPS,
+  VIEWPORT_HEIGHT,
+  VIEWPORT_WIDTH,
+} from '@engine/core/constants';
 import type { ElementType, FighterDef } from '@engine/types/fighter';
 import type { FighterState, GameState } from '@engine/types/state';
 import type { SpriteRegistry } from './spriteRegistry';
@@ -24,10 +31,17 @@ const ELEMENT_META: Record<ElementType, { label: string; color: string }> = {
  */
 export class HudRenderer {
   private readonly delayedHp: [number, number] = [1000, 1000];
+  /** Per-side combo counter pop animation (hits last seen + frame it changed). */
+  private readonly comboPop: [{ hits: number; frame: number }, { hits: number; frame: number }] = [
+    { hits: 0, frame: 0 },
+    { hits: 0, frame: 0 },
+  ];
 
   reset(p1MaxHp: number, p2MaxHp: number): void {
     this.delayedHp[0] = p1MaxHp;
     this.delayedHp[1] = p2MaxHp;
+    this.comboPop[0] = { hits: 0, frame: 0 };
+    this.comboPop[1] = { hits: 0, frame: 0 };
   }
 
   render(
@@ -57,11 +71,21 @@ export class HudRenderer {
     this.drawBottomDeck(ctx, f0, defs[0], true, state.frame);
     this.drawBottomDeck(ctx, f1, defs[1], false, state.frame);
 
-    if (f1.comboCount >= 2) {
-      this.drawComboCallout(ctx, 18, 108, f1.comboCount, f1.comboDamage, defs[0].palette.uiColor, 'left');
-    }
-    if (f0.comboCount >= 2) {
-      this.drawComboCallout(ctx, VIEWPORT_WIDTH - 18, 108, f0.comboCount, f0.comboDamage, defs[1].palette.uiColor, 'right');
+    // Combo callouts: combo *received* by the opponent is credited to the attacker's side.
+    const comboSides = [
+      { victim: f1, side: 0, x: 18, align: 'left' as const, color: defs[0].palette.uiColor },
+      { victim: f0, side: 1, x: VIEWPORT_WIDTH - 18, align: 'right' as const, color: defs[1].palette.uiColor },
+    ];
+    for (const c of comboSides) {
+      const pop = this.comboPop[c.side]!;
+      if (c.victim.comboCount !== pop.hits) {
+        pop.hits = c.victim.comboCount;
+        pop.frame = state.frame;
+      }
+      if (c.victim.comboCount >= 2) {
+        const popT = Math.max(0, 1 - (state.frame - pop.frame) / 8);
+        this.drawComboCallout(ctx, c.x, 112, c.victim.comboCount, c.victim.comboDamage, c.color, c.align, popT);
+      }
     }
 
     if (state.superFlashFrames > 0 && state.superFlashOwner !== -1) {
@@ -188,20 +212,28 @@ export class HudRenderer {
     drawSkewBar(ctx, barX, barY, barW, barH, skew);
     ctx.clip();
 
-    ctx.fillStyle = '#131d33';
+    const emptyGrad = ctx.createLinearGradient(0, barY, 0, barY + barH);
+    emptyGrad.addColorStop(0, '#0d1528');
+    emptyGrad.addColorStop(1, '#1a2742');
+    ctx.fillStyle = emptyGrad;
     ctx.fillRect(barX - 8, barY, barW + 16, barH);
 
     const delayRatio = Math.max(0, Math.min(1, delayedHp / f.maxHp));
     const hpRatio = Math.max(0, Math.min(1, f.hp / f.maxHp));
     const delayW = barW * delayRatio;
     const hpW = barW * hpRatio;
+    // Arcade convention: bars are anchored at the portrait side and drain toward the center timer.
+    // The skew overhang (±6px) is included at the anchored edge so a full bar fills the slanted shape.
+    const fillRect = (w: number) => {
+      if (w <= 0) return;
+      if (isLeft) ctx.fillRect(barX - 8, barY, w + 8, barH);
+      else ctx.fillRect(barX + barW - w, barY, w + 8, barH);
+    };
 
-    ctx.fillStyle = '#fda4af';
-    if (isLeft) {
-      ctx.fillRect(barX + barW - delayW, barY, delayW, barH);
-    } else {
-      ctx.fillRect(barX, barY, delayW, barH);
-    }
+    // Damage chip: flashes white right after the hit, then a pale rose trail (distinct from the low-HP red fill).
+    const chipFresh = delayedHp - f.hp > f.maxHp * 0.04;
+    ctx.fillStyle = hitFlash && chipFresh ? '#fff1f2' : 'rgba(253, 164, 175, 0.85)';
+    fillRect(delayW);
 
     const hpGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
     if (hpRatio < 0.25) {
@@ -217,14 +249,25 @@ export class HudRenderer {
       hpGrad.addColorStop(1, '#0284c7');
     }
     ctx.fillStyle = hpGrad;
-    if (isLeft) {
-      ctx.fillRect(barX + barW - hpW, barY, hpW, barH);
-    } else {
-      ctx.fillRect(barX, barY, hpW, barH);
+    fillRect(hpW);
+
+    // Low-HP danger pulse.
+    if (hpRatio > 0 && hpRatio < 0.25) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.1 + 0.12 * Math.sin(frame * 0.22)).toFixed(3)})`;
+      fillRect(hpW);
+    }
+
+    // Leading-edge highlight at the HP tip.
+    if (hpW > 1 && hpW < barW) {
+      const tipX = isLeft ? barX + hpW : barX + barW - hpW;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillRect(tipX - 0.75, barY, 1.5, barH);
     }
 
     ctx.fillStyle = 'rgba(255,255,255,0.22)';
     ctx.fillRect(barX - 6, barY, barW + 12, 3);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    ctx.fillRect(barX - 6, barY + barH - 3, barW + 12, 3);
     ctx.fillStyle = 'rgba(7, 12, 24, 0.26)';
     for (let s = 1; s < 5; s++) {
       ctx.fillRect(barX + (barW * s) / 5, barY, 1, barH);
@@ -239,8 +282,8 @@ export class HudRenderer {
 
     // --- 4. Crystal Toughness Bar (韧性条) ---
     const ty = barY + barH + 4;
-    const th = 5;
-    ctx.fillStyle = '#070c18';
+    const th = 4;
+    ctx.fillStyle = 'rgba(7, 12, 24, 0.9)';
     ctx.fillRect(barX - 1, ty - 1, barW + 2, th + 2);
     ctx.fillStyle = '#1a2540';
     ctx.fillRect(barX, ty, barW, th);
@@ -254,11 +297,14 @@ export class HudRenderer {
       ctx.textAlign = isLeft ? 'left' : 'right';
       drawCrispText(ctx, '◆ 弱点击破 WEAKNESS BROKEN ◆', isLeft ? barX : barX + barW, ty + 15, '#fde047');
     } else {
-      ctx.fillStyle = '#f1f5f9';
+      const toughGrad = ctx.createLinearGradient(0, ty, 0, ty + th);
+      toughGrad.addColorStop(0, '#f8fafc');
+      toughGrad.addColorStop(1, toughRatio < 0.3 ? '#fca5a5' : '#93c5fd');
+      ctx.fillStyle = toughGrad;
       if (isLeft) {
-        ctx.fillRect(barX + barW - toughW, ty, toughW, th);
-      } else {
         ctx.fillRect(barX, ty, toughW, th);
+      } else {
+        ctx.fillRect(barX + barW - toughW, ty, toughW, th);
       }
       ctx.fillStyle = '#0b1326';
       for (let t = 1; t < 4; t++) {
@@ -297,17 +343,30 @@ export class HudRenderer {
     ctx.lineTo(cx - 28, y + 30);
     ctx.lineTo(cx - 28, y + 7);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(8, 13, 28, 0.92)';
+    const seconds = Math.ceil(state.roundTimerFrames / SIM_FPS);
+    const lowTime = seconds <= 15 && !state.trainingMode;
+    const timerGrad = ctx.createLinearGradient(0, y, 0, y + 37);
+    timerGrad.addColorStop(0, 'rgba(22, 32, 58, 0.95)');
+    timerGrad.addColorStop(1, 'rgba(6, 10, 22, 0.95)');
+    ctx.fillStyle = timerGrad;
     ctx.fill();
-    ctx.strokeStyle = '#e6c27a';
+    ctx.strokeStyle = lowTime ? '#fb7185' : '#e6c27a';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    const seconds = Math.ceil(state.roundTimerFrames / SIM_FPS);
     ctx.font = `800 19px ${NUM_FONT}`;
     ctx.textAlign = 'center';
     const timeStr = state.trainingMode ? '∞' : String(seconds).padStart(2, '0');
-    drawCrispText(ctx, timeStr, cx, y + 25, seconds <= 15 && !state.trainingMode ? '#fb7185' : '#fef3c7');
+    // Heartbeat pulse in the last 10 seconds of a live round.
+    const pulse =
+      lowTime && seconds <= 10 && state.phase === 'fighting'
+        ? 1 + 0.12 * Math.max(0, 1 - (state.roundTimerFrames % SIM_FPS) / 12)
+        : 1;
+    ctx.save();
+    ctx.translate(cx, y + 18);
+    ctx.scale(pulse, pulse);
+    drawCrispText(ctx, timeStr, 0, 7, lowTime ? '#fb7185' : '#fef3c7');
+    ctx.restore();
 
     ctx.fillStyle = 'rgba(10, 17, 34, 0.88)';
     ctx.fillRect(cx - 28, y + 39, 56, 12);
@@ -345,6 +404,21 @@ export class HudRenderer {
     ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
     ctx.fill();
 
+    // Liquid fill rising inside the orb.
+    const energyRatio = Math.max(0, Math.min(1, f.energy / f.maxEnergy));
+    if (energyRatio > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(orbX, orbY, orbR - 4.5, 0, Math.PI * 2);
+      ctx.clip();
+      const liquidTop = orbY + (orbR - 4.5) - (orbR - 4.5) * 2 * energyRatio;
+      const wave = ultReady ? 0 : Math.sin(frame * 0.15) * 1.2;
+      ctx.globalAlpha = ultReady ? 0.35 : 0.28;
+      ctx.fillStyle = ultReady ? '#fde047' : def.palette.uiColor;
+      ctx.fillRect(orbX - orbR, liquidTop + wave, orbR * 2, orbR * 2);
+      ctx.restore();
+    }
+
     const startAng = -Math.PI / 2;
     const endAng = startAng + (Math.PI * 2 * f.energy) / f.maxEnergy;
     ctx.strokeStyle = '#1e293b';
@@ -366,8 +440,10 @@ export class HudRenderer {
       ctx.font = `700 8px ${NUM_FONT}`;
       drawCrispText(ctx, isLeft ? '[U]' : '[4]', orbX, orbY + 9, '#ffffff');
     } else {
+      ctx.font = `600 6.5px ${UI_FONT}`;
+      drawCrispText(ctx, '能量', orbX, orbY - 4, '#94a3b8');
       ctx.font = `700 10px ${NUM_FONT}`;
-      drawCrispText(ctx, `${f.energy}%`, orbX, orbY + 3.5, '#f8fafc');
+      drawCrispText(ctx, `${Math.floor(energyRatio * 100)}%`, orbX, orbY + 7, '#f8fafc');
     }
 
     // Skill Points (战技点 SP) Chamfered Pill Deck
@@ -394,13 +470,20 @@ export class HudRenderer {
       drawFourPointStar(ctx, sx, sy, filled ? 6.5 : 5, filled ? '#fde047' : '#1e293b', filled ? '#fef9c3' : '#475569');
     }
 
-    // Air Mobility Bars (Double Jump & Air Dash indicators)
+    // Air Mobility Bars (Double Jump & Air Dash indicators), now labelled.
     const mobY = deckY - 6;
-    const mobX = isLeft ? deckX + 4 : deckX + deckW - 44;
-    ctx.fillStyle = f.airJumpsRemaining > 0 ? '#67e8f9' : '#334155';
-    ctx.fillRect(mobX, mobY, 17, 3);
-    ctx.fillStyle = f.airDashesRemaining > 0 ? '#4ef2c8' : '#334155';
-    ctx.fillRect(mobX + 21, mobY, 17, 3);
+    const mobItems = [
+      { label: '跳', on: f.airJumpsRemaining > 0, color: '#67e8f9' },
+      { label: '冲', on: f.airDashesRemaining > 0, color: '#4ef2c8' },
+    ];
+    ctx.font = `700 6.5px ${UI_FONT}`;
+    ctx.textAlign = 'left';
+    mobItems.forEach((m, i) => {
+      const slotX = isLeft ? deckX + 4 + i * 30 : deckX + deckW - 30 - (1 - i) * 30 + 4;
+      drawCrispText(ctx, m.label, slotX, mobY + 3.5, m.on ? m.color : '#475569');
+      ctx.fillStyle = m.on ? m.color : '#334155';
+      ctx.fillRect(slotX + 9, mobY, 16, 3);
+    });
 
     ctx.restore();
   }
@@ -413,12 +496,39 @@ export class HudRenderer {
     damage: number,
     color: string,
     align: 'left' | 'right',
+    popT: number,
   ): void {
     ctx.save();
+    const dir = align === 'left' ? 1 : -1;
+
+    // Slanted backing plate fading out toward the stage.
+    const plateW = 118;
+    const plateX = align === 'left' ? x - 18 : x + 18 - plateW;
+    const plateGrad = ctx.createLinearGradient(plateX, 0, plateX + plateW, 0);
+    const solid = 'rgba(7, 11, 22, 0.72)';
+    const clear = 'rgba(7, 11, 22, 0)';
+    plateGrad.addColorStop(0, align === 'left' ? solid : clear);
+    plateGrad.addColorStop(1, align === 'left' ? clear : solid);
+    ctx.fillStyle = plateGrad;
+    drawSkewBar(ctx, plateX, y - 22, plateW, 42, -8 * dir);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.fillRect(align === 'left' ? x - 18 : x + 15, y - 22, 3, 42);
+
+    // Big hit counter pops on every new hit.
+    const scale = 1 + 0.35 * popT * popT;
     ctx.textAlign = align;
-    ctx.font = `italic 900 22px ${NUM_FONT}`;
-    drawCrispText(ctx, `${hits} HITS!`, x, y, color);
-    ctx.font = `700 10px ${NUM_FONT}`;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.font = `italic 900 24px ${NUM_FONT}`;
+    drawCrispText(ctx, String(hits), 0, 0, popT > 0.6 ? '#ffffff' : color);
+    const numW = ctx.measureText(String(hits)).width;
+    ctx.font = `italic 800 11px ${NUM_FONT}`;
+    drawCrispText(ctx, 'HITS', dir * (numW + 4), 0, '#f8fafc');
+    ctx.restore();
+
+    ctx.font = `700 9.5px ${NUM_FONT}`;
     drawCrispText(ctx, `${damage} DMG`, x, y + 14, '#fef08a');
     ctx.restore();
   }
@@ -497,18 +607,23 @@ export class HudRenderer {
     let title = '';
     let subtitle = '';
     let color = '#fef08a';
+    /** 0 → 1 entrance progress of the banner. */
+    let enter = 1;
 
     if (state.phase === 'intro') {
       if (state.phaseTimer > 20) {
         title = `ROUND ${state.roundNumber}`;
         subtitle = '星穹对决 · 准备开始';
         color = '#e6c27a';
+        enter = (ROUND_INTRO_FRAMES - state.phaseTimer) / 10;
       } else {
         title = 'FIGHT!';
         subtitle = '星穹对决开始';
         color = '#4ef2c8';
+        enter = (20 - state.phaseTimer) / 5;
       }
     } else if (state.phase === 'round_over') {
+      enter = (ROUND_OVER_FRAMES - state.phaseTimer) / 10;
       title = state.roundTimerFrames <= 0 ? 'TIME OVER' : 'K.O.!';
       const p0Ko = state.fighters[0].hp <= 0;
       const p1Ko = state.fighters[1].hp <= 0;
@@ -530,21 +645,43 @@ export class HudRenderer {
 
     const cx = VIEWPORT_WIDTH / 2;
     const cy = VIEWPORT_HEIGHT * 0.47;
+    const t = Math.max(0, Math.min(1, enter));
+    const ease = 1 - (1 - t) * (1 - t) * (1 - t);
+    const bandH = 58 * ease;
+    if (bandH < 1) return;
 
     ctx.save();
-    drawChamferRect(ctx, cx - 160, cy - 31, 320, 62, 10);
-    ctx.fillStyle = 'rgba(7, 11, 22, 0.86)';
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    // Full-width cinematic ribbon that fades out at the screen edges (keeps the stage visible).
+    const ribbon = ctx.createLinearGradient(0, 0, VIEWPORT_WIDTH, 0);
+    ribbon.addColorStop(0, 'rgba(7, 11, 22, 0)');
+    ribbon.addColorStop(0.22, 'rgba(7, 11, 22, 0.82)');
+    ribbon.addColorStop(0.78, 'rgba(7, 11, 22, 0.82)');
+    ribbon.addColorStop(1, 'rgba(7, 11, 22, 0)');
+    ctx.fillStyle = ribbon;
+    ctx.fillRect(0, cy - bandH / 2, VIEWPORT_WIDTH, bandH);
 
+    const edge = ctx.createLinearGradient(0, 0, VIEWPORT_WIDTH, 0);
+    edge.addColorStop(0, 'rgba(0,0,0,0)');
+    edge.addColorStop(0.5, color);
+    edge.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = edge;
+    const lineW = VIEWPORT_WIDTH * ease;
+    ctx.fillRect(cx - lineW / 2, cy - bandH / 2, lineW, 1.5);
+    ctx.fillRect(cx - lineW / 2, cy + bandH / 2 - 1.5, lineW, 1.5);
+
+    // Title slams in from slightly oversized.
+    ctx.globalAlpha = t;
     ctx.textAlign = 'center';
-    ctx.font = `900 24px ${UI_FONT}`;
-    drawCrispText(ctx, title, cx, cy + 3, color);
+    const titleScale = 1 + 0.4 * (1 - ease);
+    ctx.save();
+    ctx.translate(cx, cy + 3);
+    ctx.scale(titleScale, titleScale);
+    ctx.font = `italic 900 26px ${UI_FONT}`;
+    drawCrispText(ctx, title, 0, 0, color);
+    ctx.restore();
 
-    ctx.font = `600 10.5px ${UI_FONT}`;
-    drawCrispText(ctx, subtitle, cx, cy + 21, '#e2e8f0');
+    ctx.font = `600 10px ${UI_FONT}`;
+    drawCrispText(ctx, subtitle, cx, cy + 20, '#e2e8f0');
     ctx.restore();
   }
 }
