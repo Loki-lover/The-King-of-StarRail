@@ -937,7 +937,8 @@ export class CanvasRenderer {
           : globalFrame % 10; // Gentle pulse between F1-F2 while marked!
       const markSprite = this.sprites.resolveFrame('feiying', 'sakura_mark', markTick, true);
       if (markSprite) {
-        const mScale = fighter.sakuraDetonateAnimFrames > 0 ? 1.05 : 0.62;
+        // Active Sakura Mark reduced by 70% (0.62 -> 0.19) so it sits crisply on target's torso!
+        const mScale = fighter.sakuraDetonateAnimFrames > 0 ? 0.52 : 0.19;
         const mAx = (markSprite.rect.anchorX ?? markSprite.rect.w / 2) * markSprite.scale * mScale;
         const mAy = (markSprite.rect.anchorY ?? markSprite.rect.h / 2) * markSprite.scale * mScale;
         ctx.save();

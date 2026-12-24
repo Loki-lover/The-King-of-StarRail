@@ -186,16 +186,16 @@ export const FEIYING_DEF: FighterDef = {
       animKey: 'air_attack',
       airOnly: true,
       cancelOnLand: true,
-      totalFrames: animFrames(5), // 5f @ 12 FPS (25 sim ticks): F1 spin, F2-F3 360° full-moon crimson ring w/ brief hover, F4-F5 recover
+      totalFrames: animFrames(6), // 6f @ 12 FPS (30 sim ticks): F1 aerial coil, F2 draw, F3 inverted somersault spin peak, F4 downward crescent, F5 decel, F6 sheath
       hitboxes: [
         {
           startFrame: 6,
-          endFrame: 16,
+          endFrame: 21,
           box: {
-            offsetX: toFixed(-14),
+            offsetX: toFixed(-16),
             offsetY: toFixed(0),
-            width: toFixed(72),
-            height: toFixed(62),
+            width: toFixed(78),
+            height: toFixed(66),
           },
         },
       ],
@@ -213,7 +213,7 @@ export const FEIYING_DEF: FighterDef = {
       energyCost: 0,
       energyGainOnHit: 11,
       energyGainOnBlock: 5,
-      impulses: [{ frame: 4, vx: toFixed(2.2), vy: toFixed(2.0) }], // Crisp brief mid-air stall!
+      impulses: [{ frame: 5, vx: toFixed(2.4), vy: toFixed(2.4) }], // Crisp brief mid-air hang for the inverted somersault slash!
       sfx: 'heavy',
     },
     heavy: {

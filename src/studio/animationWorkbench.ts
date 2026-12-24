@@ -135,6 +135,7 @@ const SHEET_LABELS: Record<string, string> = {
   fy_06: '06 倒地起身/终结技本体',
   fy_07: '07 见切闪光/樱印/斩线VFX',
   fy_08: '08 巨型粉红灵狐VFX',
+  fy_09: '09 空中翻斩/平滑下落',
 };
 
 const SPEED_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0] as const;

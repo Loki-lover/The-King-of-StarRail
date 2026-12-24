@@ -1155,6 +1155,7 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
     fy_06: './assets/sprites/feiying/v2_06_death_ult.png',
     fy_07: './assets/sprites/feiying/v2_07_vfx_slashes.png',
     fy_08: './assets/sprites/feiying/v2_08_vfx_fox_ult.png',
+    fy_09: './assets/sprites/feiying/v2_09_air_fall.png',
   },
   portraitUrl: './assets/portraits/feiying.png',
   scale: 1,
@@ -1215,30 +1216,35 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
     },
     jump_up: {
       frames: [
-        cell(1, 0, 'fy_02'),
-        cell(2, 0, 'fy_02'),
+        cell(0, 3, 'fy_09'),
+        cell(1, 3, 'fy_09'),
       ],
       ticksPerFrame: F12,
       loop: true,
     },
     jump_apex: {
       frames: [
-        cell(3, 0, 'fy_02'),
-        cell(0, 1, 'fy_02'),
+        cell(2, 1, 'fy_09'),
+        cell(0, 2, 'fy_09'),
       ],
       ticksPerFrame: F12,
       loop: true,
     },
     jump_fall: {
       frames: [
-        cell(1, 1, 'fy_02'),
-        cell(2, 1, 'fy_02'),
+        cell(0, 2, 'fy_09'),
+        cell(1, 2, 'fy_09'),
+        cell(2, 2, 'fy_09'),
+        cell(3, 2, 'fy_09'),
       ],
       ticksPerFrame: F12,
       loop: true,
     },
     landing: {
-      frames: [cell(3, 1, 'fy_02')],
+      frames: [
+        cell(2, 3, 'fy_09'),
+        cell(3, 3, 'fy_09'),
+      ],
       ticksPerFrame: F12,
       loop: false,
     },
@@ -1387,11 +1393,12 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
     },
     air_attack: {
       frames: [
-        cell(0, 0, 'fy_04'),
-        cell(1, 0, 'fy_04'),
-        cell(2, 0, 'fy_04'),
-        cell(3, 0, 'fy_04'),
-        cell(0, 1, 'fy_04'),
+        cell(0, 0, 'fy_09'),
+        cell(1, 0, 'fy_09'),
+        cell(2, 0, 'fy_09'),
+        cell(3, 0, 'fy_09'),
+        cell(0, 1, 'fy_09'),
+        cell(1, 1, 'fy_09'),
       ],
       ticksPerFrame: F12,
       loop: false,
