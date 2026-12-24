@@ -1144,6 +1144,9 @@ export const AGLAEA_SPRITE_MANIFEST: CharacterSpriteManifest = {
   },
 };
 
+/**
+ * 绯英 (Feiying) — Pure 12 FPS Animation Standard (1 keyframe = 5 logic ticks @ 60 Hz).
+ */
 export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
   fighterId: 'feiying',
   sheets: {
@@ -1156,6 +1159,8 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
     fy_07: './assets/sprites/feiying/v2_07_vfx_slashes.png',
     fy_08: './assets/sprites/feiying/v2_08_vfx_fox_ult.png',
     fy_09: './assets/sprites/feiying/v2_09_air_fall.png',
+    fy_10: './assets/sprites/feiying/v2_10_run_tights.png',
+    fy_11: './assets/sprites/feiying/v2_11_air_somersault.png',
   },
   portraitUrl: './assets/portraits/feiying.png',
   scale: 1,
@@ -1175,28 +1180,28 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
     },
     walk_f: {
       frames: [
-        cell(0, 2, 'fy_01'),
-        cell(1, 2, 'fy_01'),
-        cell(2, 2, 'fy_01'),
-        cell(3, 2, 'fy_01'),
-        cell(0, 3, 'fy_01'),
-        cell(1, 3, 'fy_01'),
-        cell(2, 3, 'fy_01'),
-        cell(3, 3, 'fy_01'),
+        cell(0, 0, 'fy_10'),
+        cell(1, 1, 'fy_10'),
+        cell(2, 0, 'fy_10'),
+        cell(3, 0, 'fy_10'),
+        cell(0, 1, 'fy_10'),
+        cell(1, 1, 'fy_10'),
+        cell(2, 1, 'fy_10'),
+        cell(3, 1, 'fy_10'),
       ],
       ticksPerFrame: F12,
       loop: true,
     },
     walk_b: {
       frames: [
-        cell(3, 3, 'fy_01'),
-        cell(2, 3, 'fy_01'),
-        cell(1, 3, 'fy_01'),
-        cell(0, 3, 'fy_01'),
-        cell(3, 2, 'fy_01'),
-        cell(2, 2, 'fy_01'),
-        cell(1, 2, 'fy_01'),
-        cell(0, 2, 'fy_01'),
+        cell(3, 1, 'fy_10'),
+        cell(2, 1, 'fy_10'),
+        cell(1, 1, 'fy_10'),
+        cell(0, 1, 'fy_10'),
+        cell(3, 0, 'fy_10'),
+        cell(2, 0, 'fy_10'),
+        cell(1, 1, 'fy_10'),
+        cell(0, 0, 'fy_10'),
       ],
       ticksPerFrame: F12,
       loop: true,
@@ -1210,7 +1215,9 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
       loop: false,
     },
     jump_squat: {
-      frames: [cell(0, 0, 'fy_02')],
+      frames: [
+        cell(0, 0, 'fy_02'),
+      ],
       ticksPerFrame: F12,
       loop: false,
     },
@@ -1277,17 +1284,23 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
       loop: false,
     },
     crouch: {
-      frames: [cell(2, 3, 'fy_02')],
+      frames: [
+        cell(2, 3, 'fy_02'),
+      ],
       ticksPerFrame: F12,
       loop: true,
     },
     guard: {
-      frames: [cell(3, 3, 'fy_02')],
+      frames: [
+        cell(3, 3, 'fy_02'),
+      ],
       ticksPerFrame: F12,
       loop: true,
     },
     blockstun: {
-      frames: [cell(2, 1, 'fy_04')],
+      frames: [
+        cell(2, 1, 'fy_04'),
+      ],
       ticksPerFrame: F12,
       loop: true,
     },
@@ -1393,12 +1406,14 @@ export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
     },
     air_attack: {
       frames: [
-        cell(0, 0, 'fy_09'),
-        cell(1, 0, 'fy_09'),
-        cell(2, 0, 'fy_09'),
-        cell(3, 0, 'fy_09'),
-        cell(0, 1, 'fy_09'),
-        cell(1, 1, 'fy_09'),
+        cell(0, 2, 'fy_11', 1, 96, 204),
+        cell(1, 2, 'fy_11', 1, 115, 210),
+        cell(2, 2, 'fy_11', 1, 110, 192),
+        cell(3, 2, 'fy_11', 1, 98, 191),
+        cell(0, 3, 'fy_11', 1, 100, 193),
+        cell(1, 3, 'fy_11', 1, 115, 194),
+        cell(2, 3, 'fy_11', 1, 99, 193),
+        cell(3, 3, 'fy_11', 1, 100, 192),
       ],
       ticksPerFrame: F12,
       loop: false,

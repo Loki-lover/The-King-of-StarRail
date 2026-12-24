@@ -136,6 +136,8 @@ const SHEET_LABELS: Record<string, string> = {
   fy_07: '07 见切闪光/樱印/斩线VFX',
   fy_08: '08 巨型粉红灵狐VFX',
   fy_09: '09 空中翻斩/平滑下落',
+  fy_10: '10 全腿丝袜奔跑',
+  fy_11: '11 360°连贯空翻斩',
 };
 
 const SPEED_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0] as const;

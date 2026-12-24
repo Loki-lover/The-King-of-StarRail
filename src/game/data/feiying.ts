@@ -186,16 +186,16 @@ export const FEIYING_DEF: FighterDef = {
       animKey: 'air_attack',
       airOnly: true,
       cancelOnLand: true,
-      totalFrames: animFrames(6), // 6f @ 12 FPS (30 sim ticks): F1 aerial coil, F2 draw, F3 inverted somersault spin peak, F4 downward crescent, F5 decel, F6 sheath
+      totalFrames: animFrames(8), // 8f @ 12 FPS (40 sim ticks): smooth progressive 360° clockwise somersault (+35°→90°→140°→195°→255°→315°→350°→0°)
       hitboxes: [
         {
           startFrame: 6,
-          endFrame: 21,
+          endFrame: 30,
           box: {
-            offsetX: toFixed(-16),
+            offsetX: toFixed(-24),
             offsetY: toFixed(0),
-            width: toFixed(78),
-            height: toFixed(66),
+            width: toFixed(88),
+            height: toFixed(74),
           },
         },
       ],
@@ -203,17 +203,20 @@ export const FEIYING_DEF: FighterDef = {
       chipDamage: 9,
       toughnessDamage: 19,
       guardToughnessDamage: 10,
-      hitstun: 20,
+      hitstun: 22,
       blockstun: 13,
       hitstop: 6,
       knockbackX: toFixed(3.8),
-      knockbackY: toFixed(1.2),
+      knockbackY: toFixed(1.4),
       spCost: 0,
       spGainOnConnect: 1,
       energyCost: 0,
       energyGainOnHit: 11,
       energyGainOnBlock: 5,
-      impulses: [{ frame: 5, vx: toFixed(2.4), vy: toFixed(2.4) }], // Crisp brief mid-air hang for the inverted somersault slash!
+      impulses: [
+        { frame: 4, vx: toFixed(2.2), vy: toFixed(3.4) },
+        { frame: 18, vx: toFixed(1.8), vy: toFixed(1.6) },
+      ], // Smooth mid-air hang so all 8 progressive 360° somersault frames complete cleanly!
       sfx: 'heavy',
     },
     heavy: {
