@@ -268,11 +268,32 @@ export const FEIYING_DEF: FighterDef = {
         {
           startFrame: 6,
           endFrame: 15,
+          hitGroup: 0,
           box: {
             offsetX: toFixed(-8),
             offsetY: toFixed(14),
             width: toFixed(80),
             height: toFixed(46),
+          },
+        },
+        {
+          // Frame 5 @ 12 FPS (1-based ticks 21..25): reverse backhand crimson slash behind Feiying's back!
+          startFrame: 21,
+          endFrame: 25,
+          hitGroup: 1,
+          damage: 46,
+          chipDamage: 8,
+          toughnessDamage: 12,
+          guardToughnessDamage: 7,
+          hitstun: 22,
+          blockstun: 12,
+          hitstop: 5,
+          knockbackX: toFixed(3.2),
+          box: {
+            offsetX: toFixed(-74),
+            offsetY: toFixed(16),
+            width: toFixed(78),
+            height: toFixed(56),
           },
         },
       ],

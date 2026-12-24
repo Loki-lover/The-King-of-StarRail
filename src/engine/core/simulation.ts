@@ -13,7 +13,7 @@ import { type FrameInput, hasInput, InputBits, sanitizeInput } from '../types/in
 import { getStageGroundY, type PlatformDef, type StageDef } from '../types/stage';
 import type { FighterState, GameState, PlayerIndex, ProjectileState, SimEvent } from '../types/state';
 import {
-  getActiveHitboxes,
+  getActiveHitboxWindows,
   getFighterHurtbox,
   getProjectileHitbox,
   getPuppetHurtbox,
@@ -91,6 +91,8 @@ interface PendingHit {
   element: ElementType;
   sourceMoveId?: MoveId;
   sourceProjectileId?: number;
+  /** True when an earlier hitGroup of this same move already connected against the fighter. */
+  isFollowUpHitInMove?: boolean;
 }
 
 const PLATFORM_FOOT_MARGIN = toFixed(10);
@@ -440,7 +442,9 @@ function startMove(
   fighter.actionFrame = 0;
   fighter.currentMove = moveId;
   fighter.moveHasConnected = false;
+  fighter.moveHitMask = 0;
   fighter.moveHasHitPuppet = false;
+  fighter.movePuppetHitMask = 0;
   fighter.comboChainNext = null;
   fighter.comboChainTimer = 0;
 
@@ -863,6 +867,9 @@ function stepFighterBehavior(
       ) {
         fighter.currentMove = null;
         fighter.moveHasConnected = false;
+        fighter.moveHitMask = 0;
+        fighter.moveHasHitPuppet = false;
+        fighter.movePuppetHitMask = 0;
         fighter.grounded = false;
         fighter.standingPlatformId = null;
         fighter.jumpBufferFrames = 0;
@@ -906,7 +913,9 @@ function stepFighterBehavior(
         const finishedMove = move.id;
         fighter.currentMove = null;
         fighter.moveHasConnected = false;
+        fighter.moveHitMask = 0;
         fighter.moveHasHitPuppet = false;
+        fighter.movePuppetHitMask = 0;
         fighter.action = fighter.grounded ? 'idle' : 'airborne';
         fighter.actionFrame = 0;
 
@@ -1309,6 +1318,9 @@ function onFighterLand(
     if (move?.cancelOnLand) {
       fighter.currentMove = null;
       fighter.moveHasConnected = false;
+      fighter.moveHitMask = 0;
+      fighter.moveHasHitPuppet = false;
+      fighter.movePuppetHitMask = 0;
       fighter.action = 'idle';
       fighter.actionFrame = 0;
       fighter.vx = 0;
@@ -1745,6 +1757,9 @@ function applyPendingHits(
 
       defender.currentMove = null;
       defender.moveHasConnected = false;
+      defender.moveHitMask = 0;
+      defender.moveHasHitPuppet = false;
+      defender.movePuppetHitMask = 0;
       defender.vx = pushDir * hit.knockbackX;
       if (hit.knockbackY > 0) {
         defender.vy = hit.knockbackY;
@@ -1787,7 +1802,13 @@ function applyPendingHits(
           defender.sakuraMarkAutoDetonate = true;
           defender.sakuraMarkDouble = false;
         } else if (hit.sourceMoveId === 'skill') {
-          if (defender.sakuraMarkTimer > 0 && defender.sakuraMarkOwner === attacker.playerIndex) {
+          if (hit.isFollowUpHitInMove) {
+            // Follow-up hit within the same Skill cast (e.g. Frame 5 rear reverse-slash):
+            // keep any newly planted Sakura Mark intact instead of self-detonating immediately!
+            if (defender.sakuraMarkTimer > 0 && defender.sakuraMarkOwner === attacker.playerIndex) {
+              defender.sakuraMarkTimer = Math.max(defender.sakuraMarkTimer, 90);
+            }
+          } else if (defender.sakuraMarkTimer > 0 && defender.sakuraMarkOwner === attacker.playerIndex) {
             detonateSakuraMark(state, attacker, defender, events);
           } else {
             defender.sakuraMarkOwner = attacker.playerIndex;
@@ -1940,20 +1961,24 @@ function resolveCombatHits(
     const move = aDef.moves[attacker.currentMove];
     if (!move) continue;
 
-    const hitboxes = getActiveHitboxes(attacker, aDef);
-    if (hitboxes.length === 0) continue;
+    const activeWindows = getActiveHitboxWindows(attacker, aDef);
+    if (activeWindows.length === 0) continue;
 
     // 1a. Check melee hit against defender's active Garmentmaker (500 HP + Super Armor)!
     const defPuppet = defender.puppet;
-    if (defPuppet && defPuppet.active && defPuppet.hp > 0 && !attacker.moveHasHitPuppet) {
+    if (defPuppet && defPuppet.active && defPuppet.hp > 0) {
       const puppetBox = getPuppetHurtbox(defPuppet);
-      for (const hb of hitboxes) {
-        if (aabbIntersects(hb, puppetBox)) {
-          const contact = aabbOverlapCenter(hb, puppetBox);
+      for (const entry of activeWindows) {
+        const groupBit = 1 << entry.hitGroup;
+        if ((attacker.movePuppetHitMask & groupBit) !== 0) continue;
+        if (aabbIntersects(entry.aabb, puppetBox)) {
+          const contact = aabbOverlapCenter(entry.aabb, puppetBox);
           const enhancedPct =
             attacker.enhancedFrames > 0 ? move.enhancedDamageBonusPct ?? 0 : 0;
-          const finalDamage = Math.trunc((move.damage * (100 + enhancedPct)) / 100);
+          const baseDamage = entry.window.damage ?? move.damage;
+          const finalDamage = Math.trunc((baseDamage * (100 + enhancedPct)) / 100);
           attacker.moveHasHitPuppet = true;
+          attacker.movePuppetHitMask |= groupBit;
           applyDamageToPuppet(
             state,
             defenderIdx,
@@ -1963,7 +1988,7 @@ function resolveCombatHits(
             contact.y,
             aDef.element,
             move.id === 'heavy' || move.id === 'skill' || move.id === 'ultimate',
-            move.hitstop,
+            entry.window.hitstop ?? move.hitstop,
             Math.trunc(move.energyGainOnHit / 2),
             events,
           );
@@ -1972,21 +1997,26 @@ function resolveCombatHits(
       }
     }
 
-    if (attacker.moveHasConnected || defender.invincibleFrames > 0) {
+    if (defender.invincibleFrames > 0) {
       continue;
     }
 
     const hurtbox = getFighterHurtbox(defender, dDef);
-    for (const hb of hitboxes) {
-      if (aabbIntersects(hb, hurtbox)) {
-        const contact = aabbOverlapCenter(hb, hurtbox);
+    for (const entry of activeWindows) {
+      const groupBit = 1 << entry.hitGroup;
+      if ((attacker.moveHitMask & groupBit) !== 0) continue;
+      if (aabbIntersects(entry.aabb, hurtbox)) {
+        const contact = aabbOverlapCenter(entry.aabb, hurtbox);
         const enhancedPct =
           attacker.enhancedFrames > 0 ? move.enhancedDamageBonusPct ?? 0 : 0;
         const enhancedTough =
           attacker.enhancedFrames > 0 ? move.enhancedToughnessBonus ?? 0 : 0;
 
-        const finalDamage = Math.trunc((move.damage * (100 + enhancedPct)) / 100);
+        const baseDamage = entry.window.damage ?? move.damage;
+        const finalDamage = Math.trunc((baseDamage * (100 + enhancedPct)) / 100);
+        const priorHitInMove = attacker.moveHasConnected;
         attacker.moveHasConnected = true;
+        attacker.moveHitMask |= groupBit;
 
         pendingHits.push({
           attackerIdx,
@@ -1994,22 +2024,29 @@ function resolveCombatHits(
           x: contact.x,
           y: contact.y,
           damage: finalDamage,
-          chipDamage: move.chipDamage,
-          toughnessDamage: move.toughnessDamage + enhancedTough,
-          guardToughnessDamage: move.guardToughnessDamage + Math.trunc(enhancedTough / 2),
-          hitstun: move.hitstun,
-          blockstun: move.blockstun,
-          hitstop: move.hitstop,
-          knockbackX: move.knockbackX,
-          knockbackY: move.knockbackY,
+          chipDamage: entry.window.chipDamage ?? move.chipDamage,
+          toughnessDamage: (entry.window.toughnessDamage ?? move.toughnessDamage) + enhancedTough,
+          guardToughnessDamage:
+            (entry.window.guardToughnessDamage ?? move.guardToughnessDamage) +
+            Math.trunc(enhancedTough / 2),
+          hitstun: entry.window.hitstun ?? move.hitstun,
+          blockstun: entry.window.blockstun ?? move.blockstun,
+          hitstop: entry.window.hitstop ?? move.hitstop,
+          knockbackX: entry.window.knockbackX ?? move.knockbackX,
+          knockbackY: entry.window.knockbackY ?? move.knockbackY,
           causesKnockdown: Boolean(move.causesKnockdown),
-          spGainOnConnect: move.spGainOnConnect,
-          energyGainOnHit: move.energyGainOnHit,
-          energyGainOnBlock: move.energyGainOnBlock,
+          spGainOnConnect: priorHitInMove ? 0 : move.spGainOnConnect,
+          energyGainOnHit: priorHitInMove
+            ? Math.trunc(move.energyGainOnHit / 2)
+            : move.energyGainOnHit,
+          energyGainOnBlock: priorHitInMove
+            ? Math.trunc(move.energyGainOnBlock / 2)
+            : move.energyGainOnBlock,
           attackerRemainingFrames: Math.max(0, move.totalFrames - attacker.actionFrame),
           heavy: move.id === 'heavy' || move.id === 'skill' || move.id === 'ultimate' || move.id === 'parry_counter',
           element: aDef.element,
           sourceMoveId: move.id,
+          isFollowUpHitInMove: priorHitInMove,
         });
         break;
       }

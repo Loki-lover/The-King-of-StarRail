@@ -94,7 +94,9 @@ export function createFighterState(
     actionFrame: 0,
     currentMove: null,
     moveHasConnected: false,
+    moveHitMask: 0,
     moveHasHitPuppet: false,
+    movePuppetHitMask: 0,
     stunFrames: 0,
     invincibleFrames: 0,
     enhancedFrames: 0,
@@ -233,7 +235,9 @@ function cloneFighter(f: FighterState): FighterState {
     actionFrame: f.actionFrame,
     currentMove: f.currentMove,
     moveHasConnected: f.moveHasConnected,
+    moveHitMask: f.moveHitMask,
     moveHasHitPuppet: f.moveHasHitPuppet,
+    movePuppetHitMask: f.movePuppetHitMask,
     stunFrames: f.stunFrames,
     invincibleFrames: f.invincibleFrames,
     enhancedFrames: f.enhancedFrames,
@@ -378,7 +382,9 @@ export function hashGameState(state: GameState): number {
     h = fnvMixInt(h, f.actionFrame);
     h = fnvMixStr(h, f.currentMove ?? '');
     h = fnvMixInt(h, f.moveHasConnected ? 1 : 0);
+    h = fnvMixInt(h, f.moveHitMask);
     h = fnvMixInt(h, f.moveHasHitPuppet ? 1 : 0);
+    h = fnvMixInt(h, f.movePuppetHitMask);
     h = fnvMixInt(h, f.stunFrames);
     h = fnvMixInt(h, f.invincibleFrames);
     h = fnvMixInt(h, f.enhancedFrames);

@@ -67,8 +67,12 @@ export interface FighterState {
   actionFrame: number;
   currentMove: MoveId | null;
   moveHasConnected: boolean;
+  /** Per-hitGroup bitmask for multi-hit melee moves (bit `1 << hitGroup`). */
+  moveHitMask: number;
   /** Tracks whether current melee move has already struck the opponent's puppet (prevents multi-tick drain). */
   moveHasHitPuppet: boolean;
+  /** Per-hitGroup bitmask for multi-hit melee strikes against the opponent's puppet. */
+  movePuppetHitMask: number;
   stunFrames: number;
   invincibleFrames: number;
   /** Remaining frames of Enhanced/Install state (e.g., Firefly Complete Combustion). */

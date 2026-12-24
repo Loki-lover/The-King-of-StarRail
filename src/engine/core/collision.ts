@@ -1,5 +1,5 @@
 import { type AABB, aabbIntersects, fpClamp, fpMax, fpMin, toFixed } from '../math/fixed';
-import type { BoxDef, FighterDef } from '../types/fighter';
+import type { BoxDef, FighterDef, HitboxWindow } from '../types/fighter';
 import type { StageDef } from '../types/stage';
 import type { FighterState, ProjectileState, PuppetState } from '../types/state';
 import { STAGE_MAX_X, STAGE_MIN_X } from './constants';
@@ -46,7 +46,16 @@ export function getFighterHurtbox(fighter: FighterState, def: FighterDef): AABB 
   return boxToWorldAABB(fighter.x, fighter.y, fighter.facing, def.standingHurtbox);
 }
 
-export function getActiveHitboxes(fighter: FighterState, def: FighterDef): AABB[] {
+export interface ActiveHitboxEntry {
+  aabb: AABB;
+  window: HitboxWindow;
+  hitGroup: number;
+}
+
+export function getActiveHitboxWindows(
+  fighter: FighterState,
+  def: FighterDef,
+): ActiveHitboxEntry[] {
   if (fighter.action !== 'attack' || !fighter.currentMove) {
     return [];
   }
@@ -54,13 +63,21 @@ export function getActiveHitboxes(fighter: FighterState, def: FighterDef): AABB[
   if (!move) return [];
 
   const frame = fighter.actionFrame;
-  const result: AABB[] = [];
+  const result: ActiveHitboxEntry[] = [];
   for (const win of move.hitboxes) {
     if (frame >= win.startFrame && frame <= win.endFrame) {
-      result.push(boxToWorldAABB(fighter.x, fighter.y, fighter.facing, win.box));
+      result.push({
+        aabb: boxToWorldAABB(fighter.x, fighter.y, fighter.facing, win.box),
+        window: win,
+        hitGroup: win.hitGroup ?? 0,
+      });
     }
   }
   return result;
+}
+
+export function getActiveHitboxes(fighter: FighterState, def: FighterDef): AABB[] {
+  return getActiveHitboxWindows(fighter, def).map((entry) => entry.aabb);
 }
 
 export function getProjectileHitbox(proj: ProjectileState): AABB {

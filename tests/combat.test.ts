@@ -447,4 +447,83 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     expect(state.fighters[0].currentMove).toBe('ultimate');
     expect(state.fighters[0].energy).toBe(0);
   });
+
+  it('lands Feiying Skill Frame 5 rear hitbox behind her back (both facings & pass-through 2-hit)', () => {
+    // Case 1: Facing RIGHT, opponent moves behind Feiying's back right before Frame 5 -> Hit 1 whiffs, Frame 5 rear slash hits!
+    const sRight = createInitialGameState(FEIYING_DEF, DANHENG_DEF, { skipIntro: true });
+    sRight.fighters[0].x = toFixed(420);
+    sRight.fighters[0].facing = 1;
+    sRight.fighters[1].x = toFixed(260); // Out of Hit 1 range
+    sRight.fighters[1].facing = 1;
+    const hpBeforeRear = sRight.fighters[1].hp;
+
+    stepSimulation(sRight, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    let rearHitActionFrame = -1;
+    let rearPushXBefore = 0;
+    for (let i = 0; i < 42; i++) {
+      // Right before Frame 5 (ticks 20..24), place opponent 48px BEHIND Feiying's back (to her left while facing right)
+      if (sRight.fighters[0].actionFrame === 18) {
+        sRight.fighters[1].x = sRight.fighters[0].x - toFixed(48);
+        rearPushXBefore = sRight.fighters[1].x;
+      }
+      const evs = stepSimulation(sRight, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (evs.some((e) => e.type === 'hit' && e.attacker === 0)) {
+        rearHitActionFrame = sRight.fighters[0].actionFrame;
+      }
+    }
+    expect(rearHitActionFrame).toBeGreaterThanOrEqual(21);
+    expect(rearHitActionFrame).toBeLessThanOrEqual(25);
+    expect(sRight.fighters[1].hp).toBe(hpBeforeRear - 46);
+    expect(sRight.fighters[1].x).toBeLessThan(rearPushXBefore); // Pushed away to the LEFT behind Feiying!
+    expect(sRight.fighters[1].sakuraMarkTimer).toBeGreaterThan(0);
+
+    // Case 2: Facing LEFT, opponent stands 48px behind Feiying's back on the RIGHT -> mirrored Frame 5 rear slash hits!
+    const sLeft = createInitialGameState(FEIYING_DEF, DANHENG_DEF, { skipIntro: true });
+    sLeft.fighters[0].x = toFixed(420);
+    sLeft.fighters[0].facing = -1;
+    sLeft.fighters[1].x = toFixed(620); // Out of Hit 1 range
+    sLeft.fighters[1].facing = -1;
+    const hpBeforeLeftRear = sLeft.fighters[1].hp;
+
+    stepSimulation(sLeft, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    let leftRearFrame = -1;
+    let leftPushXBefore = 0;
+    for (let i = 0; i < 42; i++) {
+      if (sLeft.fighters[0].actionFrame === 18) {
+        sLeft.fighters[1].x = sLeft.fighters[0].x + toFixed(48);
+        leftPushXBefore = sLeft.fighters[1].x;
+      }
+      const evs = stepSimulation(sLeft, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (evs.some((e) => e.type === 'hit' && e.attacker === 0)) {
+        leftRearFrame = sLeft.fighters[0].actionFrame;
+      }
+    }
+    expect(leftRearFrame).toBeGreaterThanOrEqual(21);
+    expect(leftRearFrame).toBeLessThanOrEqual(25);
+    expect(sLeft.fighters[1].hp).toBe(hpBeforeLeftRear - 46);
+    expect(sLeft.fighters[1].x).toBeGreaterThan(leftPushXBefore); // Pushed away to the RIGHT behind Feiying!
+
+    // Case 3: Pass-through close range in front -> Hit 1 connects on F2-F3 AND Frame 5 rear slash connects as Hit 2!
+    const sPass = createInitialGameState(FEIYING_DEF, DANHENG_DEF, { skipIntro: true });
+    sPass.fighters[0].x = toFixed(420);
+    sPass.fighters[0].facing = 1;
+    sPass.fighters[1].x = toFixed(452);
+    sPass.fighters[1].facing = -1;
+
+    stepSimulation(sPass, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    const hitFrames: number[] = [];
+    for (let i = 0; i < 55; i++) {
+      const evs = stepSimulation(sPass, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (evs.some((e) => e.type === 'hit' && e.attacker === 0)) {
+        hitFrames.push(sPass.fighters[0].actionFrame);
+      }
+    }
+    expect(hitFrames.length).toBe(2);
+    expect(hitFrames[0]).toBeGreaterThanOrEqual(6);
+    expect(hitFrames[0]).toBeLessThanOrEqual(15);
+    expect(hitFrames[1]).toBeGreaterThanOrEqual(21);
+    expect(hitFrames[1]).toBeLessThanOrEqual(25);
+    // Sakura Mark stays cleanly planted after 2-hit Skill (does not self-detonate immediately)
+    expect(sPass.fighters[1].sakuraMarkTimer).toBeGreaterThan(0);
+  });
 });

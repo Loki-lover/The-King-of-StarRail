@@ -68,6 +68,21 @@ export interface HitboxWindow {
   /** Inclusive 1-based frame inside move */
   endFrame: number;
   box: BoxDef;
+  /**
+   * Optional independent hit-group ID (0..30, default 0).
+   * Distinct hitGroup values allow genuine multi-hit follow-up strikes within a single move.
+   */
+  hitGroup?: number;
+  /** Optional per-window overrides (default to parent MoveDef values). */
+  damage?: number;
+  chipDamage?: number;
+  toughnessDamage?: number;
+  guardToughnessDamage?: number;
+  hitstun?: number;
+  blockstun?: number;
+  hitstop?: number;
+  knockbackX?: Fixed;
+  knockbackY?: Fixed;
 }
 
 export interface ProjectileSpawnDef {
