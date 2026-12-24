@@ -28,13 +28,14 @@ export interface SerializedManifest {
   clips: Record<string, SerializedClip>;
 }
 
-const ALLOWED_FIGHTERS = new Set(['firefly', 'danheng', 'aglaea']);
+const ALLOWED_FIGHTERS = new Set(['firefly', 'danheng', 'aglaea', 'feiying']);
 const ALLOWED_SHEETS = new Set([
   'default',
   's03', 's04', 's05', 's06', 's07', 's08',
   'v2_01', 'v2_02', 'v2_03', 'v2_04', 'v2_05', 'v2_06', 'v2_07', 'v2_08',
   'dh_01', 'dh_02', 'dh_03', 'dh_04', 'dh_05', 'dh_06', 'dh_07',
   'ag_01', 'ag_02', 'ag_03', 'ag_04', 'ag_05', 'ag_06', 'ag_07', 'ag_08',
+  'fy_01', 'fy_02', 'fy_03', 'fy_04', 'fy_05', 'fy_06', 'fy_07', 'fy_08',
 ]);
 
 function isIntInRange(val: unknown, min: number, max: number): val is number {
@@ -81,7 +82,7 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
     byId.set(m.fighterId, m);
   }
 
-  const orderedIds = ['firefly', 'danheng', 'aglaea'].filter((id) => byId.has(id));
+  const orderedIds = ['firefly', 'danheng', 'aglaea', 'feiying'].filter((id) => byId.has(id));
   if (orderedIds.length < 2) {
     throw new Error('Expected fighter manifests');
   }
@@ -165,9 +166,21 @@ function validateAndSerializeManifests(manifests: SerializedManifest[]): string 
         aglaeaManifest,
       )
     : '';
-  const allExports = aglaeaManifest
-    ? `  FIREFLY_SPRITE_MANIFEST,\n  DANHENG_SPRITE_MANIFEST,\n  AGLAEA_SPRITE_MANIFEST,`
-    : `  FIREFLY_SPRITE_MANIFEST,\n  DANHENG_SPRITE_MANIFEST,`;
+  const feiyingManifest = byId.get('feiying');
+  const feiyingBlock = feiyingManifest
+    ? '\n\n' +
+      formatManifestConst(
+        'FEIYING_SPRITE_MANIFEST',
+        '绯英 (Feiying) — Pure 12 FPS Animation Standard (1 keyframe = 5 logic ticks @ 60 Hz).',
+        feiyingManifest,
+      )
+    : '';
+  const exportList = [
+    '  FIREFLY_SPRITE_MANIFEST,',
+    '  DANHENG_SPRITE_MANIFEST,',
+    ...(aglaeaManifest ? ['  AGLAEA_SPRITE_MANIFEST,'] : []),
+    ...(feiyingManifest ? ['  FEIYING_SPRITE_MANIFEST,'] : []),
+  ].join('\n');
 
   return `import { TICKS_PER_ANIM_FRAME } from '@engine/core/constants';
 import type { CharacterSpriteManifest, SpriteFrameRect } from './spriteRegistry';
@@ -198,10 +211,10 @@ function cell(
 
 ${fireflyBlock}
 
-${danhengBlock}${aglaeaBlock}
+${danhengBlock}${aglaeaBlock}${feiyingBlock}
 
 export const ALL_SPRITE_MANIFESTS: readonly CharacterSpriteManifest[] = [
-${allExports}
+${exportList}
 ];
 `;
 }

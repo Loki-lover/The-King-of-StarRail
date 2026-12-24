@@ -841,13 +841,51 @@ export class CanvasRenderer {
       rect.h * scale,
     );
 
+    // Independent Ultimate VFX: Giant Pink Fox Spirit Summon (Feiying `ult_fox`)!
+    // Materializes behind Feiying on F1-F2, pounces forward across the arena on F3-F6,
+    // and dissolves into sakura petals right as her katana clicks shut on F7-F8!
+    if (
+      fighter.fighterId === 'feiying' &&
+      fighter.action === 'attack' &&
+      fighter.currentMove === 'ultimate' &&
+      this.sprites.hasClip('feiying', 'ult_fox')
+    ) {
+      const foxSprite = this.sprites.resolveFrame('feiying', 'ult_fox', fighter.actionFrame, true);
+      if (foxSprite) {
+        const progress = Math.min(1, fighter.actionFrame / 40);
+        const foxScale = 1.55;
+        const foxOffsetX = -24 + progress * 124;
+        const foxOffsetY = -58 - Math.sin(progress * Math.PI) * 18;
+        const fAx = (foxSprite.rect.anchorX ?? foxSprite.rect.w / 2) * foxSprite.scale * foxScale;
+        const fAy = (foxSprite.rect.anchorY ?? foxSprite.rect.h / 2) * foxSprite.scale * foxScale;
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = progress > 0.85 ? Math.max(0.25, (1 - progress) * 5.5) : 0.94;
+        ctx.translate(foxOffsetX, foxOffsetY);
+        ctx.imageSmoothingEnabled = this.useSmoothSprites;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(
+          foxSprite.image,
+          foxSprite.rect.x,
+          foxSprite.rect.y,
+          foxSprite.rect.w,
+          foxSprite.rect.h,
+          -fAx,
+          -fAy,
+          foxSprite.rect.w * foxSprite.scale * foxScale,
+          foxSprite.rect.h * foxSprite.scale * foxScale,
+        );
+        ctx.restore();
+      }
+    }
+
     // Independent Ultimate VFX Beam / Dimensional Slash Web Overlay
-    // (Dan Heng's 4f Diagonal Dragon Wind Beam OR Feiying's 5f Dimensional Sakura Slash Web!)
+    // (Dan Heng's 4f Diagonal Dragon Wind Beam OR Feiying's 8f Dimensional Sakura Slash Web!)
     if (
       fighter.action === 'attack' &&
       fighter.currentMove === 'ultimate' &&
       fighter.actionFrame >= 10 &&
-      fighter.actionFrame <= 35
+      fighter.actionFrame <= 40
     ) {
       const vfxClip =
         fighter.fighterId === 'feiying' && this.sprites.hasClip('feiying', 'ult_web')

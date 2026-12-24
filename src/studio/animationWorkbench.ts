@@ -89,6 +89,11 @@ const CLIP_CATALOG: readonly ClipMeta[] = [
   { key: 'puppet_scissor', label: '衣匠·丝控剪击 (Scissor)', category: 'attack' },
   { key: 'puppet_coop', label: '衣匠·协同斩 (Co-op)', category: 'attack' },
   { key: 'puppet_ult', label: '衣匠·大招合击 (Ult)', category: 'attack' },
+  { key: 'parry_counter', label: '见切·居合反斩 (Parry Iai)', category: 'attack' },
+  { key: 'parry_flash', label: '见切十字爆闪 (Parry Flash)', category: 'attack' },
+  { key: 'sakura_mark', label: '绯樱印记/爆斩 (Sakura Mark)', category: 'attack' },
+  { key: 'ult_web', label: '空间斩线阵 (Ult Slash Web)', category: 'attack' },
+  { key: 'ult_fox', label: '巨型粉红灵狐 (Fox Ult VFX)', category: 'attack' },
 ];
 
 const SHEET_LABELS: Record<string, string> = {
@@ -122,6 +127,14 @@ const SHEET_LABELS: Record<string, string> = {
   ag_06: '06 唤灵/终结技',
   ag_07: '07 衣匠·登场/滑行',
   ag_08: '08 衣匠·剪击/合击',
+  fy_01: '01 移动/待机/转向',
+  fy_02: '02 跳跃/冲刺/受击格挡',
+  fy_03: '03 居合普攻三连',
+  fy_04: '04 空攻/弹反/居合一闪',
+  fy_05: '05 瞬步战技/见切/胜利',
+  fy_06: '06 倒地起身/终结技本体',
+  fy_07: '07 见切闪光/樱印/斩线VFX',
+  fy_08: '08 巨型粉红灵狐VFX',
 };
 
 const SPEED_PRESETS = [0.25, 0.5, 1.0, 1.5, 2.0] as const;

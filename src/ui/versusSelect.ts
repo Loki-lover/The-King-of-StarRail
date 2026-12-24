@@ -82,6 +82,13 @@ const FIGHTER_STYLE_META: Record<
     tech: 96,
     specialTip: '3点唤灵衣匠(500血霸体)，长按重击操偶、点按无敌换位穿刺',
   },
+  feiying: {
+    tag: '落樱居合 · 粉狐见切',
+    atk: 88,
+    spd: 94,
+    tech: 95,
+    specialTip: '150ms见切弹反双倍爆斩，终结技唤出巨型粉红灵狐与漫天空间樱斩',
+  },
 };
 
 const MODE_BADGE: Record<PlayMode, string> = {
@@ -157,12 +164,6 @@ export class VersusSelectOverlay {
         id: 'random',
         label: '随机',
         sub: 'RANDOM',
-      },
-      {
-        kind: 'soon',
-        id: 'feiying_soon',
-        label: '绯英',
-        sub: 'COMING SOON',
       },
     ];
 

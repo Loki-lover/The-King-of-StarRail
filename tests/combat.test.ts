@@ -5,6 +5,7 @@ import { toFixed } from '../src/engine/math/fixed';
 import { InputBits } from '../src/engine/types/input';
 import { AGLAEA_DEF } from '../src/game/data/aglaea';
 import { DANHENG_DEF } from '../src/game/data/danheng';
+import { FEIYING_DEF } from '../src/game/data/feiying';
 import { FIREFLY_DEF } from '../src/game/data/firefly';
 import { FIGHTER_ROSTER } from '../src/game/data/roster';
 
@@ -341,8 +342,8 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     expect(state.fighters[0].puppet!.action).toBe('ult');
   });
 
-  it('executes full 3-hit light combo on WHIFF (empty air) and rhythmic delayed taps for all 3 fighters', () => {
-    for (const fighterDef of [FIREFLY_DEF, DANHENG_DEF, AGLAEA_DEF]) {
+  it('executes full 3-hit light combo on WHIFF (empty air) and rhythmic delayed taps for all 4 fighters', () => {
+    for (const fighterDef of [FIREFLY_DEF, DANHENG_DEF, AGLAEA_DEF, FEIYING_DEF]) {
       const state = createInitialGameState(fighterDef, DANHENG_DEF, { skipIntro: true });
       // Place opponent far away so every swing completely whiffs!
       state.fighters[0].x = toFixed(160);
@@ -384,5 +385,66 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
         `${fighterDef.id} should link into light_3 within post-recovery grace window`,
       ).toBe('light_3');
     }
+  });
+
+  it('supports Feiying Iaijutsu mechanics: Skill Sakura Mark, Foresight 150ms Parry Counter + Double Detonation & Pink Fox Ultimate', () => {
+    const state = createInitialGameState(FEIYING_DEF, DANHENG_DEF, { skipIntro: true });
+    state.fighters[0].x = toFixed(420);
+    state.fighters[1].x = toFixed(476);
+
+    // 1. Skill (Sakura Phantom Dash) spends 1 SP, passes through & plants Sakura Mark on opponent!
+    stepSimulation(state, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    expect(state.fighters[0].currentMove).toBe('skill');
+    expect(state.fighters[0].sp).toBe(2);
+
+    let markPlanted = false;
+    for (let i = 0; i < 46; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[1].sakuraMarkTimer > 0) markPlanted = true;
+    }
+    expect(markPlanted).toBe(true);
+    expect(state.fighters[0].action).toBe('idle');
+
+    // 2. Foresight 150ms Parry Counter: position Dan Heng attacking Feiying while Feiying taps GUARD!
+    state.fighters[0].x = toFixed(420);
+    state.fighters[0].facing = 1;
+    state.fighters[1].x = toFixed(468);
+    state.fighters[1].facing = -1;
+    state.fighters[1].action = 'idle';
+    state.fighters[1].stunFrames = 0;
+    state.fighters[1].sakuraMarkTimer = 0;
+
+    // Dan Heng starts light_1 (hits around frame 5-6)
+    stepSimulation(state, [InputBits.NONE, InputBits.LIGHT], FIGHTER_ROSTER);
+    stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+
+    // Feiying presses & holds GUARD right inside the 150ms (9-tick) Foresight window -> auto triggers parry_counter & parryFlash!
+    let sawParryCounter = false;
+    let sawDoubleDetonate = false;
+    for (let i = 0; i < 60; i++) {
+      const p0In = i < 6 ? InputBits.GUARD : InputBits.NONE;
+      const evs = stepSimulation(state, [p0In, InputBits.NONE], FIGHTER_ROSTER);
+      if (state.fighters[0].currentMove === 'parry_counter') sawParryCounter = true;
+      if (evs.some((e) => e.type === 'sakura_detonate' && e.doubleDamage)) {
+        sawDoubleDetonate = true;
+      }
+    }
+    expect(sawParryCounter).toBe(true);
+    expect(sawDoubleDetonate).toBe(true);
+
+    // 3. Pink Fox Spirit Ultimate fires cleanly with Super Flash + Sakura Detonation!
+    for (let i = 0; i < 20; i++) {
+      stepSimulation(state, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    state.fighters[0].x = toFixed(420);
+    state.fighters[0].facing = 1;
+    state.fighters[1].x = toFixed(488);
+    state.fighters[1].hp = 900;
+    state.fighters[0].energy = 100;
+    const ultEvs = stepSimulation(state, [InputBits.ULTIMATE, InputBits.NONE], FIGHTER_ROSTER);
+    expect(ultEvs.some((e) => e.type === 'super_flash')).toBe(true);
+    expect(state.fighters[0].currentMove).toBe('ultimate');
+    expect(state.fighters[0].energy).toBe(0);
   });
 });

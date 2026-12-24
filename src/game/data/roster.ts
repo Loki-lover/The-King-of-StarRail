@@ -1,14 +1,21 @@
 import type { FighterDef } from '@engine/types/fighter';
 import { AGLAEA_DEF } from './aglaea';
 import { DANHENG_DEF } from './danheng';
+import { FEIYING_DEF } from './feiying';
 import { FIREFLY_DEF } from './firefly';
 
-export const FIGHTER_LIST: readonly FighterDef[] = [FIREFLY_DEF, DANHENG_DEF, AGLAEA_DEF];
+export const FIGHTER_LIST: readonly FighterDef[] = [
+  FIREFLY_DEF,
+  DANHENG_DEF,
+  AGLAEA_DEF,
+  FEIYING_DEF,
+];
 
 export const FIGHTER_ROSTER: Record<string, FighterDef> = {
   [FIREFLY_DEF.id]: FIREFLY_DEF,
   [DANHENG_DEF.id]: DANHENG_DEF,
   [AGLAEA_DEF.id]: AGLAEA_DEF,
+  [FEIYING_DEF.id]: FEIYING_DEF,
 };
 
 export function getFighterDef(id: string): FighterDef {

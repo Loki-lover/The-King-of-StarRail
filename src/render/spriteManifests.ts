@@ -758,6 +758,9 @@ export const DANHENG_SPRITE_MANIFEST: CharacterSpriteManifest = {
   },
 };
 
+/**
+ * 阿格莱雅 (Aglaea) & 衣匠 (Garmentmaker) — Pure 12 FPS Animation Standard (1 keyframe = 5 logic ticks @ 60 Hz).
+ */
 export const AGLAEA_SPRITE_MANIFEST: CharacterSpriteManifest = {
   fighterId: 'aglaea',
   sheets: {
@@ -976,10 +979,9 @@ export const AGLAEA_SPRITE_MANIFEST: CharacterSpriteManifest = {
     },
     victory: {
       frames: [
-        cell(1, 3, 'ag_03', 2),
-        cell(2, 3, 'ag_03', 2),
-        cell(3, 3, 'ag_03', 3),
-        cell(2, 3, 'ag_03', 2),
+        cell(1, 3, 'ag_03', 3),
+        cell(3, 3, 'ag_03', 4),
+        cell(2, 3, 'ag_03', 12),
       ],
       ticksPerFrame: F12,
       loop: true,
@@ -1031,12 +1033,10 @@ export const AGLAEA_SPRITE_MANIFEST: CharacterSpriteManifest = {
     },
     puppet_hold: {
       frames: [
-        cell(0, 0, 'ag_05'),
         cell(1, 0, 'ag_05'),
         cell(2, 0, 'ag_05'),
         cell(3, 0, 'ag_05'),
         cell(0, 1, 'ag_05'),
-        cell(1, 1, 'ag_05'),
       ],
       ticksPerFrame: F12,
       loop: true,
@@ -1144,8 +1144,365 @@ export const AGLAEA_SPRITE_MANIFEST: CharacterSpriteManifest = {
   },
 };
 
+export const FEIYING_SPRITE_MANIFEST: CharacterSpriteManifest = {
+  fighterId: 'feiying',
+  sheets: {
+    fy_01: './assets/sprites/feiying/v2_01_move.png',
+    fy_02: './assets/sprites/feiying/v2_02_jump_dash.png',
+    fy_03: './assets/sprites/feiying/v2_03_light_combo.png',
+    fy_04: './assets/sprites/feiying/v2_04_air_heavy.png',
+    fy_05: './assets/sprites/feiying/v2_05_skill_parry.png',
+    fy_06: './assets/sprites/feiying/v2_06_death_ult.png',
+    fy_07: './assets/sprites/feiying/v2_07_vfx_slashes.png',
+    fy_08: './assets/sprites/feiying/v2_08_vfx_fox_ult.png',
+  },
+  portraitUrl: './assets/portraits/feiying.png',
+  scale: 1,
+  hasNativeKnockdown: true,
+  clips: {
+    idle: {
+      frames: [
+        cell(0, 0, 'fy_01', 2),
+        cell(2, 0, 'fy_01', 2),
+        cell(3, 0, 'fy_01', 2),
+        cell(0, 1, 'fy_01', 2),
+        cell(1, 1, 'fy_01'),
+        cell(3, 0, 'fy_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    walk_f: {
+      frames: [
+        cell(0, 2, 'fy_01'),
+        cell(1, 2, 'fy_01'),
+        cell(2, 2, 'fy_01'),
+        cell(3, 2, 'fy_01'),
+        cell(0, 3, 'fy_01'),
+        cell(1, 3, 'fy_01'),
+        cell(2, 3, 'fy_01'),
+        cell(3, 3, 'fy_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    walk_b: {
+      frames: [
+        cell(3, 3, 'fy_01'),
+        cell(2, 3, 'fy_01'),
+        cell(1, 3, 'fy_01'),
+        cell(0, 3, 'fy_01'),
+        cell(3, 2, 'fy_01'),
+        cell(2, 2, 'fy_01'),
+        cell(1, 2, 'fy_01'),
+        cell(0, 2, 'fy_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    turn: {
+      frames: [
+        cell(2, 1, 'fy_01'),
+        cell(3, 1, 'fy_01'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    jump_squat: {
+      frames: [cell(0, 0, 'fy_02')],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    jump_up: {
+      frames: [
+        cell(1, 0, 'fy_02'),
+        cell(2, 0, 'fy_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    jump_apex: {
+      frames: [
+        cell(3, 0, 'fy_02'),
+        cell(0, 1, 'fy_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    jump_fall: {
+      frames: [
+        cell(1, 1, 'fy_02'),
+        cell(2, 1, 'fy_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    landing: {
+      frames: [cell(3, 1, 'fy_02')],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    dash_f: {
+      frames: [
+        cell(0, 2, 'fy_02'),
+        cell(1, 2, 'fy_02'),
+        cell(2, 2, 'fy_02'),
+        cell(3, 2, 'fy_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    dash_b: {
+      frames: [
+        cell(3, 2, 'fy_02'),
+        cell(2, 2, 'fy_02'),
+        cell(1, 2, 'fy_02'),
+        cell(0, 2, 'fy_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    air_dash: {
+      frames: [
+        cell(1, 2, 'fy_02'),
+        cell(2, 2, 'fy_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    crouch: {
+      frames: [cell(2, 3, 'fy_02')],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    guard: {
+      frames: [cell(3, 3, 'fy_02')],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    blockstun: {
+      frames: [cell(2, 1, 'fy_04')],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    parry: {
+      frames: [
+        cell(1, 1, 'fy_04'),
+        cell(2, 1, 'fy_04'),
+        cell(3, 1, 'fy_04'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    hitstun: {
+      frames: [
+        cell(0, 3, 'fy_02'),
+        cell(1, 3, 'fy_02'),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    weakness_broken: {
+      frames: [
+        cell(0, 3, 'fy_02', 2),
+        cell(1, 3, 'fy_02', 2),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    knockdown: {
+      frames: [
+        cell(0, 0, 'fy_06'),
+        cell(1, 0, 'fy_06'),
+        cell(2, 0, 'fy_06'),
+        cell(3, 0, 'fy_06'),
+        cell(0, 1, 'fy_06'),
+        cell(1, 1, 'fy_06', 3),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    wakeup: {
+      frames: [
+        cell(2, 1, 'fy_06'),
+        cell(3, 1, 'fy_06'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    ko: {
+      frames: [
+        cell(0, 0, 'fy_06'),
+        cell(1, 0, 'fy_06'),
+        cell(2, 0, 'fy_06'),
+        cell(3, 0, 'fy_06'),
+        cell(0, 1, 'fy_06'),
+        cell(1, 1, 'fy_06', 4),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    victory: {
+      frames: [
+        cell(1, 3, 'fy_05', 2),
+        cell(2, 3, 'fy_05', 2),
+        cell(3, 3, 'fy_05', 10),
+      ],
+      ticksPerFrame: F12,
+      loop: true,
+    },
+    light_1: {
+      frames: [
+        cell(0, 0, 'fy_03'),
+        cell(1, 0, 'fy_03'),
+        cell(2, 0, 'fy_03'),
+        cell(3, 0, 'fy_03'),
+        cell(0, 1, 'fy_03'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    light_2: {
+      frames: [
+        cell(1, 1, 'fy_03'),
+        cell(2, 1, 'fy_03'),
+        cell(3, 1, 'fy_03'),
+        cell(0, 2, 'fy_03'),
+        cell(1, 2, 'fy_03'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    light_3: {
+      frames: [
+        cell(2, 2, 'fy_03'),
+        cell(3, 2, 'fy_03'),
+        cell(0, 3, 'fy_03'),
+        cell(1, 3, 'fy_03'),
+        cell(2, 3, 'fy_03'),
+        cell(3, 3, 'fy_03'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    air_attack: {
+      frames: [
+        cell(0, 0, 'fy_04'),
+        cell(1, 0, 'fy_04'),
+        cell(2, 0, 'fy_04'),
+        cell(3, 0, 'fy_04'),
+        cell(0, 1, 'fy_04'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    heavy: {
+      frames: [
+        cell(0, 2, 'fy_04'),
+        cell(1, 2, 'fy_04'),
+        cell(2, 2, 'fy_04'),
+        cell(3, 2, 'fy_04'),
+        cell(0, 3, 'fy_04'),
+        cell(1, 3, 'fy_04'),
+        cell(2, 3, 'fy_04'),
+        cell(3, 3, 'fy_04'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    skill: {
+      frames: [
+        cell(0, 0, 'fy_05'),
+        cell(1, 0, 'fy_05'),
+        cell(2, 0, 'fy_05'),
+        cell(3, 0, 'fy_05'),
+        cell(0, 1, 'fy_05'),
+        cell(1, 1, 'fy_05'),
+        cell(2, 1, 'fy_05'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    parry_counter: {
+      frames: [
+        cell(3, 1, 'fy_05'),
+        cell(0, 2, 'fy_05'),
+        cell(1, 2, 'fy_05'),
+        cell(2, 2, 'fy_05'),
+        cell(3, 2, 'fy_05'),
+        cell(0, 3, 'fy_05'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    ultimate: {
+      frames: [
+        cell(0, 2, 'fy_06'),
+        cell(1, 2, 'fy_06'),
+        cell(2, 2, 'fy_06'),
+        cell(3, 2, 'fy_06'),
+        cell(0, 3, 'fy_06'),
+        cell(1, 3, 'fy_06'),
+        cell(2, 3, 'fy_06'),
+        cell(3, 3, 'fy_06'),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    parry_flash: {
+      frames: [
+        cell(0, 0, 'fy_07', 1, 100, 100),
+        cell(1, 0, 'fy_07', 1, 100, 100),
+        cell(2, 0, 'fy_07', 1, 100, 100),
+        cell(3, 0, 'fy_07', 1, 100, 100),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    sakura_mark: {
+      frames: [
+        cell(0, 1, 'fy_07', 1, 100, 100),
+        cell(1, 1, 'fy_07', 1, 100, 100),
+        cell(2, 1, 'fy_07', 1, 100, 100),
+        cell(3, 1, 'fy_07', 1, 100, 100),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    ult_web: {
+      frames: [
+        cell(0, 2, 'fy_07', 1, 100, 100),
+        cell(1, 2, 'fy_07', 1, 100, 100),
+        cell(2, 2, 'fy_07', 1, 100, 100),
+        cell(3, 2, 'fy_07', 1, 100, 100),
+        cell(0, 3, 'fy_07', 1, 100, 100),
+        cell(1, 3, 'fy_07', 1, 100, 100),
+        cell(2, 3, 'fy_07', 1, 100, 100),
+        cell(3, 3, 'fy_07', 1, 100, 100),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+    ult_fox: {
+      frames: [
+        cell(1, 0, 'fy_08', 1, 100, 118),
+        cell(2, 0, 'fy_08', 1, 100, 118),
+        cell(1, 1, 'fy_08', 1, 100, 118),
+        cell(2, 1, 'fy_08', 1, 100, 118),
+        cell(3, 1, 'fy_08', 1, 100, 118),
+        cell(1, 2, 'fy_08', 1, 100, 118),
+        cell(0, 3, 'fy_08', 1, 100, 118),
+        cell(1, 3, 'fy_08', 1, 100, 118),
+      ],
+      ticksPerFrame: F12,
+      loop: false,
+    },
+  },
+};
+
 export const ALL_SPRITE_MANIFESTS: readonly CharacterSpriteManifest[] = [
   FIREFLY_SPRITE_MANIFEST,
   DANHENG_SPRITE_MANIFEST,
   AGLAEA_SPRITE_MANIFEST,
+  FEIYING_SPRITE_MANIFEST,
 ];
