@@ -470,20 +470,13 @@ export class HudRenderer {
       drawFourPointStar(ctx, sx, sy, filled ? 6.5 : 5, filled ? '#fde047' : '#1e293b', filled ? '#fef9c3' : '#475569');
     }
 
-    // Air Mobility Bars (Double Jump & Air Dash indicators), now labelled.
+    // Air Mobility Bars (Double Jump & Air Dash indicators)
     const mobY = deckY - 6;
-    const mobItems = [
-      { label: '跳', on: f.airJumpsRemaining > 0, color: '#67e8f9' },
-      { label: '冲', on: f.airDashesRemaining > 0, color: '#4ef2c8' },
-    ];
-    ctx.font = `700 6.5px ${UI_FONT}`;
-    ctx.textAlign = 'left';
-    mobItems.forEach((m, i) => {
-      const slotX = isLeft ? deckX + 4 + i * 30 : deckX + deckW - 30 - (1 - i) * 30 + 4;
-      drawCrispText(ctx, m.label, slotX, mobY + 3.5, m.on ? m.color : '#475569');
-      ctx.fillStyle = m.on ? m.color : '#334155';
-      ctx.fillRect(slotX + 9, mobY, 16, 3);
-    });
+    const mobX = isLeft ? deckX + 4 : deckX + deckW - 44;
+    ctx.fillStyle = f.airJumpsRemaining > 0 ? '#67e8f9' : '#334155';
+    ctx.fillRect(mobX, mobY, 17, 3);
+    ctx.fillStyle = f.airDashesRemaining > 0 ? '#4ef2c8' : '#334155';
+    ctx.fillRect(mobX + 21, mobY, 17, 3);
 
     ctx.restore();
   }
