@@ -186,11 +186,11 @@ export const FEIYING_DEF: FighterDef = {
       animKey: 'air_attack',
       airOnly: true,
       cancelOnLand: true,
-      totalFrames: animFrames(8), // 8f @ 12 FPS (40 sim ticks): smooth progressive 360° clockwise somersault (+35°→90°→140°→195°→255°→315°→350°→0°)
+      totalFrames: animFrames(7), // 7f @ 12 FPS (35 sim ticks): smooth progressive 360° clockwise somersault (+35°→90°→140°→195°→255°→315°→350°)
       hitboxes: [
         {
           startFrame: 6,
-          endFrame: 30,
+          endFrame: 28,
           box: {
             offsetX: toFixed(-24),
             offsetY: toFixed(0),

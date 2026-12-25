@@ -526,4 +526,82 @@ describe('Honkai: Star Rail Fighting Mechanics', () => {
     // Sakura Mark stays cleanly planted after 2-hit Skill (does not self-detonate immediately)
     expect(sPass.fighters[1].sakuraMarkTimer).toBeGreaterThan(0);
   });
+
+  it('prevents unintended swap when Aglaea summons Garmentmaker and enforces 2D Euclidean max control distance', () => {
+    // 1. Summoning via HEAVY tap (3 SP) on empty field summons Garmentmaker WITHOUT swapping on release!
+    const sHeavy = createInitialGameState(AGLAEA_DEF, DANHENG_DEF, { skipIntro: true });
+    sHeavy.fighters[0].x = toFixed(400);
+    sHeavy.fighters[1].x = toFixed(760);
+    sHeavy.fighters[0].sp = 3;
+    for (let i = 0; i < 3; i++) {
+      stepSimulation(sHeavy, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    for (let i = 0; i < 24; i++) {
+      stepSimulation(sHeavy, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(sHeavy.fighters[0].puppet?.active).toBe(true);
+    expect(sHeavy.fighters[0].x).toBe(toFixed(400)); // Aglaea did NOT teleport/swap!
+    expect(sHeavy.fighters[0].puppet!.swapBeamFrames).toBe(0);
+    expect(sHeavy.fighters[0].currentMove).toBeNull();
+
+    // 2. Summoning via SKILL (3 SP) even after a prior HEAVY tap NEVER triggers an unintended swap!
+    const sSkill = createInitialGameState(AGLAEA_DEF, DANHENG_DEF, { skipIntro: true });
+    sSkill.fighters[0].x = toFixed(400);
+    sSkill.fighters[1].x = toFixed(760);
+    sSkill.fighters[0].sp = 3;
+    sSkill.fighters[0].heavyHoldFrames = 4; // Simulate stale pre-skill heavy hold state
+    stepSimulation(sSkill, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 40; i++) {
+      stepSimulation(sSkill, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(sSkill.fighters[0].puppet?.active).toBe(true);
+    expect(sSkill.fighters[0].x).toBe(toFixed(400)); // Zero swap!
+    expect(sSkill.fighters[0].puppet!.swapBeamFrames).toBe(0);
+    expect(sSkill.fighters[0].currentMove).toBeNull();
+
+    // 3. 2D Euclidean absolute distance leash: diagonal steering clamps strictly to sqrt(dx^2 + dy^2) <= 320px!
+    const sDist = createInitialGameState(AGLAEA_DEF, DANHENG_DEF, { skipIntro: true });
+    sDist.fighters[0].x = toFixed(500);
+    sDist.fighters[1].x = toFixed(1100);
+    sDist.fighters[0].sp = 3;
+    stepSimulation(sDist, [InputBits.SKILL, InputBits.NONE], FIGHTER_ROSTER);
+    for (let i = 0; i < 32; i++) {
+      stepSimulation(sDist, [InputBits.NONE, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    // Enter puppet_hold and steer diagonally UP + RIGHT for 90 ticks
+    for (let i = 0; i < 12; i++) {
+      stepSimulation(sDist, [InputBits.HEAVY, InputBits.NONE], FIGHTER_ROSTER);
+    }
+    expect(sDist.fighters[0].action).toBe('puppet_hold');
+    for (let i = 0; i < 90; i++) {
+      stepSimulation(
+        sDist,
+        [InputBits.HEAVY | InputBits.RIGHT | InputBits.UP, InputBits.NONE],
+        FIGHTER_ROSTER,
+      );
+    }
+    const ag = sDist.fighters[0];
+    const pup = ag.puppet!;
+    const dxDiag = (pup.x - ag.x) / 1000;
+    const dyDiag = (pup.y - ag.y) / 1000;
+    const absDistDiag = Math.hypot(dxDiag, dyDiag);
+    expect(absDistDiag).toBeLessThanOrEqual(320.5);
+    expect(absDistDiag).toBeGreaterThan(310);
+    // Because it's a 2D circle (not an X-only box), diagonal dx MUST be strictly < 260 (around ~226px), NOT 320px!
+    expect(dxDiag).toBeLessThan(260);
+    expect(dyDiag).toBeGreaterThan(190);
+
+    // Pure vertical upward steering can fly cleanly above old 220px cap up to ~320px radius!
+    for (let i = 0; i < 80; i++) {
+      stepSimulation(
+        sDist,
+        [InputBits.HEAVY | InputBits.LEFT | InputBits.UP, InputBits.NONE],
+        FIGHTER_ROSTER,
+      );
+    }
+    const dxUp = (pup.x - ag.x) / 1000;
+    const dyUp = (pup.y - ag.y) / 1000;
+    expect(Math.hypot(dxUp, dyUp)).toBeLessThanOrEqual(320.5);
+    expect(dyUp).toBeGreaterThan(260);
+  });
 });

@@ -42,6 +42,7 @@ import {
   PERFECT_GUARD_SP_GAIN,
   ROUND_OVER_FRAMES,
   ROUNDS_TO_WIN,
+  STAGE_HEIGHT,
   STAGE_MAX_X,
   STAGE_MIN_X,
   STARTING_SP,
@@ -104,9 +105,9 @@ const PUPPET_MAX_HP = 500;
 const PUPPET_SUMMON_SP_COST = 3; // Summoning Garmentmaker costs 3 SP
 const PUPPET_COMMAND_SP_COST = 1; // Commanding active Garmentmaker to attack costs 1 SP
 const PUPPET_HOLD_THRESHOLD_TICKS = 10; // >= 10 ticks hold -> Puppet Channeling; release < 10 -> Tap Swap!
-const PUPPET_MAX_RADIUS = toFixed(320); // Generous operating radius across the 3x panoramic stage
+const PUPPET_MAX_RADIUS = toFixed(320); // 2D Euclidean absolute distance radius from Aglaea
 const PUPPET_MIN_Y = toFixed(14);
-const PUPPET_MAX_Y = toFixed(220);
+const PUPPET_CEILING_MARGIN_PX = 48;
 const PUPPET_GLIDE_SPEED = toFixed(5.4);
 const PUPPET_COOP_DASH_SPEED = toFixed(6.8);
 const PUPPET_SUMMON_FRAMES = animFrames(4); // 20 ticks
@@ -121,15 +122,31 @@ function getMoveSpCost(fighter: FighterState, move: MoveDef): number {
   return move.spCost;
 }
 
-function summonPuppetNearFighter(fighter: FighterState, offsetPx = 70): void {
+function getPuppetCeilingY(stage?: StageDef): number {
+  const topPx = stage ? stage.floorImageY : STAGE_HEIGHT;
+  return toFixed(Math.max(180, topPx - PUPPET_CEILING_MARGIN_PX));
+}
+
+function summonPuppetNearFighter(
+  fighter: FighterState,
+  offsetPx = 70,
+  stage?: StageDef,
+): void {
   const puppet = fighter.puppet;
   if (!puppet) return;
+  const minX = getStageMinX(stage);
+  const maxX = getStageMaxX(stage);
   puppet.active = true;
   puppet.hp = PUPPET_MAX_HP;
   puppet.maxHp = PUPPET_MAX_HP;
   puppet.hitFlashFrames = 0;
-  puppet.x = fpClamp(fighter.x + fighter.facing * toFixed(offsetPx), STAGE_MIN_X, STAGE_MAX_X);
-  puppet.y = Math.max(PUPPET_MIN_Y, fighter.y + toFixed(18));
+  puppet.x = fpClamp(fighter.x + fighter.facing * toFixed(offsetPx), minX, maxX);
+  const groundY = getStageGroundY(stage, puppet.x);
+  puppet.y = fpClamp(
+    Math.max(groundY + PUPPET_MIN_Y, fighter.y + toFixed(18)),
+    groundY + PUPPET_MIN_Y,
+    getPuppetCeilingY(stage),
+  );
   puppet.vx = 0;
   puppet.vy = 0;
   puppet.facing = fighter.facing;
@@ -389,20 +406,41 @@ function stepPuppet(
     }
   }
 
-  // Integrate Garmentmaker position and enforce stage wall & operating radius from Aglaea!
+  // Integrate Garmentmaker position and enforce stage boundaries + 2D Euclidean absolute distance from Aglaea!
   const minX = getStageMinX(stage);
   const maxX = getStageMaxX(stage);
+  const ceilingY = getPuppetCeilingY(stage);
   puppet.x += puppet.vx;
   puppet.y += puppet.vy;
-  const maxRight = Math.min(maxX, fighter.x + PUPPET_MAX_RADIUS);
-  const maxLeft = Math.max(minX, fighter.x - PUPPET_MAX_RADIUS);
+  puppet.x = fpClamp(puppet.x, minX, maxX);
+  const pGroundY0 = getStageGroundY(stage, puppet.x);
+  puppet.y = fpClamp(puppet.y, pGroundY0 + PUPPET_MIN_Y, ceilingY);
+
   if (puppet.action !== 'ult' && puppet.action !== 'coop') {
-    puppet.x = fpClamp(puppet.x, maxLeft, maxRight);
-  } else {
+    const dx = puppet.x - fighter.x;
+    const dy = puppet.y - fighter.y;
+    const distSq = dx * dx + dy * dy;
+    const maxRadSq = PUPPET_MAX_RADIUS * PUPPET_MAX_RADIUS;
+    if (distSq > maxRadSq) {
+      const dist = Math.sqrt(distSq);
+      puppet.x = fighter.x + Math.trunc((dx * PUPPET_MAX_RADIUS) / dist);
+      puppet.y = fighter.y + Math.trunc((dy * PUPPET_MAX_RADIUS) / dist);
+    }
     puppet.x = fpClamp(puppet.x, minX, maxX);
+    const pGroundY1 = getStageGroundY(stage, puppet.x);
+    puppet.y = fpClamp(puppet.y, pGroundY1 + PUPPET_MIN_Y, ceilingY);
+    const dx2 = puppet.x - fighter.x;
+    const dy2 = puppet.y - fighter.y;
+    if (dx2 * dx2 + dy2 * dy2 > maxRadSq) {
+      const remSq = Math.max(0, maxRadSq - dy2 * dy2);
+      const maxDx = Math.trunc(Math.sqrt(remSq));
+      puppet.x = fpClamp(
+        puppet.x,
+        Math.max(minX, fighter.x - maxDx),
+        Math.min(maxX, fighter.x + maxDx),
+      );
+    }
   }
-  const pGroundY = getStageGroundY(stage, puppet.x);
-  puppet.y = fpClamp(puppet.y, pGroundY + PUPPET_MIN_Y, pGroundY + PUPPET_MAX_Y);
   void def;
 }
 
@@ -445,6 +483,7 @@ function startMove(
   fighter.moveHitMask = 0;
   fighter.moveHasHitPuppet = false;
   fighter.movePuppetHitMask = 0;
+  fighter.heavyHoldFrames = 0;
   fighter.comboChainNext = null;
   fighter.comboChainTimer = 0;
 
@@ -798,7 +837,8 @@ function stepFighterBehavior(
       // Aglaea Skill ("织命唤灵") at F2 (tick 6): summon Garmentmaker if absent, or command Co-op Dash-Slash!
       if (def.hasPuppet && fighter.puppet && move.id === 'skill' && fighter.actionFrame === 6) {
         if (!fighter.puppet.active) {
-          summonPuppetNearFighter(fighter, 74);
+          summonPuppetNearFighter(fighter, 74, stage);
+          fighter.heavyHoldFrames = 0;
         } else {
           fighter.puppet.facing = (opponent.x >= fighter.puppet.x ? 1 : -1) as 1 | -1;
           fighter.puppet.action = 'coop';
@@ -1143,18 +1183,31 @@ function stepFighterBehavior(
     case 'crouch':
     case 'guard': {
       // 0. Dual-Mode HEAVY for Puppet-Master fighters (Tap -> Weave Swap, Hold -> Puppet Channeling)!
-      // Summoning on empty field requires & spends 3 SP (matching Skill summon cost — zero free-summon exploit!).
-      if (def.hasPuppet && fighter.puppet && fighter.grounded && fighter.action !== 'guard') {
-        if (hasInput(input, InputBits.HEAVY)) {
+      // Summoning on empty field requires & spends 3 SP and suppresses tap-swap on release (`heavyHoldFrames < 0`)!
+      if (def.hasPuppet && fighter.puppet && fighter.grounded) {
+        if (fighter.action === 'guard') {
+          fighter.heavyHoldFrames = 0;
+        } else if (hasInput(input, InputBits.HEAVY)) {
           if (!fighter.puppet.active) {
             if (fighter.sp >= PUPPET_SUMMON_SP_COST) {
               fighter.sp = Math.max(0, fighter.sp - PUPPET_SUMMON_SP_COST);
-              summonPuppetNearFighter(fighter, 68);
+              summonPuppetNearFighter(fighter, 68, stage);
+              // Negative hold counter: releasing this summon press NEVER triggers an accidental Weave Swap;
+              // continuing to hold >= PUPPET_HOLD_THRESHOLD_TICKS seamlessly enters Puppet Channeling!
+              fighter.heavyHoldFrames = -1;
             } else {
               fighter.heavyHoldFrames = 0;
             }
-          }
-          if (fighter.puppet.active) {
+          } else if (fighter.heavyHoldFrames < 0) {
+            fighter.heavyHoldFrames -= 1;
+            if (fighter.heavyHoldFrames <= -PUPPET_HOLD_THRESHOLD_TICKS) {
+              fighter.action = 'puppet_hold';
+              fighter.actionFrame = 0;
+              fighter.vx = 0;
+              fighter.heavyHoldFrames = 0;
+              return;
+            }
+          } else if (fighter.puppet.action !== 'summon') {
             fighter.heavyHoldFrames += 1;
             if (fighter.heavyHoldFrames >= PUPPET_HOLD_THRESHOLD_TICKS) {
               fighter.action = 'puppet_hold';
@@ -1164,10 +1217,12 @@ function stepFighterBehavior(
               return;
             }
           }
+        } else if (fighter.heavyHoldFrames < 0) {
+          fighter.heavyHoldFrames = 0;
         } else if (fighter.heavyHoldFrames > 0) {
           const wasTap = fighter.heavyHoldFrames < PUPPET_HOLD_THRESHOLD_TICKS;
           fighter.heavyHoldFrames = 0;
-          if (wasTap && fighter.puppet.active) {
+          if (wasTap && fighter.puppet.active && fighter.puppet.action !== 'summon') {
             triggerPuppetSwap(state, fighter, opponent, def, defs, stage, events);
             return;
           }
@@ -1760,6 +1815,7 @@ function applyPendingHits(
       defender.moveHitMask = 0;
       defender.moveHasHitPuppet = false;
       defender.movePuppetHitMask = 0;
+      defender.heavyHoldFrames = 0;
       defender.vx = pushDir * hit.knockbackX;
       if (hit.knockbackY > 0) {
         defender.vy = hit.knockbackY;
